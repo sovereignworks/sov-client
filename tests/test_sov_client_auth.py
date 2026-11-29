@@ -278,7 +278,9 @@ class SovClientSecurityRegressionTests(unittest.TestCase):
         script = ui_html.split("<script>", 1)[1].split("</script>", 1)[0]
         node_bin = subprocess.run(["which", "node"], capture_output=True, text=True)
         if node_bin.returncode == 0:
-            chk = subprocess.run(["node", "--check", "-e", script], capture_output=True, text=True)
+            js_file = self.root / "ui_check.js"
+            js_file.write_text(script, encoding="utf-8")
+            chk = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
             self.assertEqual(chk.returncode, 0, chk.stderr)
         elif os.environ.get("CI") or os.environ.get("REQUIRE_JS_CHECK"):
             self.fail("node is required in CI to validate ui.html JS syntax")
