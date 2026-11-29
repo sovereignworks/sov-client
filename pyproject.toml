@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sov-client"
+version = "0.1.0"
+description = "Minimalist BFF + live SSE Factory Floor GUI and CLI shell for SovereignWorks"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["sov_client*"]
+
+[tool.setuptools.package-data]
+sov_client = ["ui.html"]

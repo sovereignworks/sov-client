@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SOV-CLIENT v0.1 · Live Factory Floor</title>
+<style>
+  :root {
+    --bg: #0f131a; --panel: #161c26; --card: #1d2533; --border: #2a3447;
+    --text: #e6edf7; --muted: #93a1b8; --accent: #4f9cff;
+    --ok: #34d399; --warn: #fbbf24; --bad: #f87171; --pill: #232d3f;
+    --chat-w: 380px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; background: var(--panel); border-bottom: 1px solid var(--border); gap: 10px; flex-wrap: wrap; }
+  .brand { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: #1e3a5f; color: #93c5fd; font-weight: 600; }
+  .status-bar { display: flex; gap: 10px; font-size: 12px; color: var(--muted); align-items: center; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside { width: 215px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; }
+  section { flex: 1; min-width: 280px; padding: 14px; overflow-y: auto; }
+  .resizer { width: 6px; cursor: col-resize; background: var(--border); flex-shrink: 0; }
+  .resizer:hover, .resizer.dragging { background: var(--accent); }
+  .chat { width: var(--chat-w); min-width: 290px; max-width: 80vw; flex-shrink: 0; background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+  .nav-item { padding: 8px 10px; border-radius: 7px; cursor: pointer; margin-bottom: 4px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; border: 1px solid transparent; }
+  .nav-item:hover { background: var(--card); }
+  .nav-item.active { background: var(--card); border-color: var(--accent); }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--pill); color: var(--muted); white-space: nowrap; }
+  .badge.ok { background: #12362a; color: var(--ok); }
+  .badge.warn { background: #3b2d12; color: var(--warn); }
+  .badge.bad { background: #3f181c; color: var(--bad); }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
+  .kpi .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .kpi .val { font-size: 18px; font-weight: 700; margin-top: 3px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .card.review { border: 2px solid var(--warn); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { background: var(--pill); color: var(--text); border: 1px solid var(--border); padding: 5px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #08111f; border-color: var(--accent); }
+  .btn.ok { background: #164e3b; color: var(--ok); border-color: #257a5c; }
+  .btn.danger { background: #4c1d24; color: var(--bad); border-color: #7f2b36; }
+  .btn.xs { padding: 3px 7px; font-size: 11px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; text-transform: uppercase; }
+  .field input, .field select, .field textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font-size: 13px; font-family: inherit; }
+  .field.full { grid-column: 1 / -1; }
+  .chat-log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .msg { padding: 9px 11px; border-radius: 8px; font-size: 13px; line-height: 1.42; background: var(--card); border: 1px solid var(--border); white-space: pre-wrap; }
+  .msg.user { background: #1e3354; align-self: flex-end; max-width: 92%; }
+  .input-row { display: flex; gap: 6px; }
+  .input-row input { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px; font-size: 13px; }
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #164e3b; color: var(--ok); border: 1px solid #257a5c; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">SOV-CLIENT <span class="tag">LIVE v0.1 · BFF + SSE</span></div>
+  <div class="status-bar">
+    <span><i class="dot" id="sse-dot"></i><span id="sse-label">SSE connecting...</span></span>
+    <span id="pause-pill" class="badge ok">Running</span>
+    <button class="btn xs" onclick="refreshAll()">Refresh</button>
+  </div>
+</header>
+<main>
+  <aside id="sidebar"></aside>
+  <section id="workspace"></section>
+  <div class="resizer" id="resizer"></div>
+  <div class="chat">
+    <div class="row">
+      <h3 style="margin:0">Co-Pilot · Read-Only Explain &amp; Draft</h3>
+      <div style="display:flex;gap:4px">
+        <button class="btn xs" onclick="setW('380px')">Split</button>
+        <button class="btn xs" onclick="setW('55vw')">Wide</button>
+        <button class="btn xs" onclick="setW('75vw')">Focus</button>
+      </div>
+    </div>
+    <div class="chat-log" id="chat-log"></div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">
+      <button class="btn xs" onclick="askExplain('Summarize live factory floor status and any failures')">Explain Live Status</button>
+      <button class="btn xs" onclick="logout()">Sign Out</button>
+    </div>
+    <div class="input-row">
+      <input id="chat-in" placeholder="Ask Explain (read-only)..." onkeydown="if(event.key==='Enter')askExplain()" />
+      <button class="btn primary" onclick="askExplain()">Ask</button>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const S = { view: "floor", snap: null, backlog: null, draftForm: false };
+const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function toast(msg, bad) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.background = bad ? "#4c1d24" : "#164e3b";
+  t.style.color = bad ? "var(--bad)" : "var(--ok)";
+  t.style.display = "block";
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => t.style.display = "none", 3800);
+}
+function addMsg(who, text) {
+  const log = document.getElementById("chat-log");
+  const d = document.createElement("div");
+  d.className = "msg " + who;
+  d.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+function setW(w) { document.documentElement.style.setProperty("--chat-w", w); }
+(() => {
+  const r = document.getElementById("resizer");
+  let drag = false;
+  r.addEventListener("mousedown", () => { drag = true; r.classList.add("dragging"); document.body.style.userSelect = "none"; });
+  window.addEventListener("mousemove", e => { if (drag) setW(Math.min(window.innerWidth * 0.8, Math.max(290, window.innerWidth - e.clientX)) + "px"); });
+  window.addEventListener("mouseup", () => { drag = false; r.classList.remove("dragging"); document.body.style.userSelect = ""; });
+})();
+
+function render() {
+  const snap = S.snap || { paused: { paused: false }, durable_runs: [], scheduled_sprints: [], draft_proposals: [], kpis: { active_runs: 0, queued_sprints: 0, review_proposals: 0, failed_runs: 0 } };
+  const p = snap.paused && snap.paused.paused;
+  const pp = document.getElementById("pause-pill");
+  pp.textContent = p ? "PAUSED" : "Armed";
+  pp.className = "badge " + (p ? "warn" : "ok");
+
+  const nav = [
+    { id: "floor", label: "Live Factory Floor", badge: `${snap.durable_runs.length} runs`, cls: "ok" },
+    { id: "sprints", label: "Scheduled Sprints", badge: `${snap.scheduled_sprints.length}`, cls: "" },
+    { id: "proposals", label: "Tier-2 Review Queue", badge: `${snap.kpis.review_proposals} review`, cls: snap.kpis.review_proposals ? "warn" : "" },
+    { id: "backlog", label: "Live Backlog", badge: S.backlog ? `${(S.backlog.visions || []).length} visions` : "...", cls: "" },
+  ];
+  document.getElementById("sidebar").innerHTML = "<h3>SovWorks Live</h3>" + nav.map(n => `
+    <div class="nav-item ${S.view===n.id?'active':''}" onclick="S.view='${n.id}';render()">
+      <span>${esc(n.label)}</span><span class="badge ${n.cls}">${esc(n.badge)}</span>
+    </div>`).join("");
+
+  let html = "";
+  if (S.draftForm) {
+    html += `<div class="card review">
+      <div class="row"><strong>Create Tier-2 Draft Story Proposal (Zero Authority)</strong><button class="btn xs" onclick="S.draftForm=false;render()">Close</button></div>
+      <div class="field-grid">
+        <div class="field full"><label>Title</label><input id="dp-title" placeholder="e.g. Add deterministic EPUB cover metadata check" /></div>
+        <div class="field"><label>Repo</label><input id="dp-repo" value="sovereignworks/sov-pub-kit" /></div>
+        <div class="field"><label>Risk Tier</label><select id="dp-risk"><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
+        <div class="field full"><label>Locked Oracles (one per line)</label><textarea id="dp-oracles" rows="3" placeholder="Rejects missing cover alt text&#10;Passes python3 -W error"></textarea></div>
+      </div>
+      <div class="row" style="margin-top:10px"><span></span><button class="btn primary" onclick="submitProposal()">Create Tier-2 Draft</button></div>
+    </div>`;
+  }
+
+  if (S.view === "floor") {
+    html += `
+      <div class="kpi-row">
+        <div class="kpi"><div class="lbl">Active Runs</div><div class="val">${esc(snap.kpis.active_runs)}</div></div>
+        <div class="kpi"><div class="lbl">Queued Sprints</div><div class="val">${esc(snap.kpis.queued_sprints)}</div></div>
+        <div class="kpi"><div class="lbl">Review Proposals</div><div class="val" style="color:var(--warn)">${esc(snap.kpis.review_proposals)}</div></div>
+        <div class="kpi"><div class="lbl">Failed Runs</div><div class="val" style="color:${snap.kpis.failed_runs?'var(--bad)':'var(--ok)'}">${esc(snap.kpis.failed_runs)}</div></div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <strong>Live durable_flow Execution History (Real SQLite Checkpoints)</strong>
+          <div style="display:flex;gap:6px">
+            <span class="badge">Read-Only Cockpit · Mutations require HMAC CLI</span>
+          </div>
+        </div>
+        <table>
+          <tr><th>Run ID</th><th>Workflow</th><th>Status</th><th>Steps Completed</th><th>Error</th></tr>
+          ${snap.durable_runs.length ? snap.durable_runs.map(r => `
+            <tr>
+              <td><code>${esc(r.run_id)}</code></td>
+              <td>${esc(r.workflow_name)}</td>
+              <td><span class="badge ${r.status==='completed'?'ok':r.status==='failed'?'bad':'warn'}">${esc(r.status)}</span></td>
+              <td>${(r.steps||[]).map(st => `<span class="badge ${st.status==='completed'?'ok':'warn'}">${esc(st.step_name)}</span>`).join(" ")}</td>
+              <td style="color:var(--bad);font-size:12px">${esc((r.error||"").slice(0,140))}</td>
+            </tr>`).join("") : `<tr><td colspan="5" style="color:var(--muted)">No durable_flow runs recorded yet.</td></tr>`}
+        </table>
+      </div>`;
+  } else if (S.view === "sprints") {
+    html += `<div class="card">
+      <div class="row"><strong>Scheduled Sprints (HMAC-Gated Mutations)</strong><span class="badge">Circuit Breaker: ${p?'PAUSED':'Armed'}</span></div>
+      <p style="font-size:12.5px;color:var(--muted)">Mutations (<code>/api/sprints/schedule</code>, <code>/api/sprints/pause</code>, <code>/api/proposals/&lt;id&gt;/decide</code>) require host-owned HMAC-SHA256 signatures via CLI or signed control client.</p>
+      <table>
+        <tr><th>Sprint</th><th>Repo</th><th>Stories</th><th>Status</th><th>Reworks</th><th>Last Error</th></tr>
+        ${snap.scheduled_sprints.length ? snap.scheduled_sprints.map(sp => `
+          <tr>
+            <td><strong>${esc(sp.title)}</strong></td>
+            <td><code>${esc(sp.repo)}</code></td>
+            <td><code>${esc((sp.story_ids||[]).join(", "))}</code></td>
+            <td><span class="badge ${sp.status==='completed'?'ok':sp.status==='halted'?'bad':'warn'}">${esc(sp.status)}</span></td>
+            <td>${esc(sp.rework_count)} / ${esc(sp.max_reworks)}</td>
+            <td style="color:var(--bad);font-size:12px">${esc(sp.last_error||"")}</td>
+          </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No scheduled sprints yet.</td></tr>`}
+      </table>
+    </div>`;
+  } else if (S.view === "proposals") {
+    html += `<div class="card">
+      <div class="row"><strong>Tier-2 Draft Proposals (Zero Authority Until HMAC Approved)</strong><span class="badge">HMAC-Signed via CLI</span></div>
+      <table>
+        <tr><th>ID</th><th>Title</th><th>Repo</th><th>Risk</th><th>Status</th><th>Oracles</th></tr>
+        ${snap.draft_proposals.length ? snap.draft_proposals.map(pr => `
+          <tr>
+            <td><code>${esc(pr.proposal_id)}</code></td>
+            <td><strong>${esc(pr.title)}</strong></td>
+            <td><code>${esc(pr.repo)}</code></td>
+            <td><span class="badge ${pr.risk_tier==='low'?'ok':pr.risk_tier==='high'?'bad':'warn'}">${esc(pr.risk_tier)}</span></td>
+            <td><span class="badge ${pr.status==='approved'?'ok':pr.status==='rejected'?'bad':'warn'}">${esc(pr.status)}</span></td>
+            <td>${(pr.oracles||[]).map(o => `<div>• ${esc(o)}</div>`).join("")}</td>
+          </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No draft proposals yet.</td></tr>`}
+      </table>
+    </div>`;
+  } else if (S.view === "backlog") {
+    const b = S.backlog || { visions: [], degraded: false };
+    html += `<div class="card">
+      <div class="row"><strong>Live Read-Only Backlog</strong><span class="badge ${b.degraded?'bad':'ok'}">${b.degraded?'Degraded':'Connected'}</span></div>
+      ${b.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(b.error)}</p>` : ""}
+      <table>
+        <tr><th>ID</th><th>Vision</th><th>Status</th><th>Summary</th></tr>
+        ${(b.visions||[]).map(v => `
+          <tr><td><code>${esc((v.vision_id||v.id||"").slice(0,12))}</code></td><td><strong>${esc(v.title||v.name||"")}</strong></td><td><span class="badge">${esc(v.status||"active")}</span></td><td style="font-size:12.5px;color:var(--muted)">${esc((v.summary||v.description||"").slice(0,180))}</td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--muted)">Loading visions...</td></tr>`}
+      </table>
+    </div>`;
+  }
+  document.getElementById("workspace").innerHTML = html;
+}
+
+function openDraftModal() { S.draftForm = true; render(); }
+async function logout() { await fetch("/logout", { method: "POST" }); location.href = "/login"; }
+async function submitProposal() {
+  const title = document.getElementById("dp-title").value.trim();
+  const repo = document.getElementById("dp-repo").value.trim();
+  const risk_tier = document.getElementById("dp-risk").value;
+  const oracles = document.getElementById("dp-oracles").value.split("\n").map(s => s.trim()).filter(Boolean);
+  if (!title || !repo || !oracles.length) { toast("Fill title, repo, and at least one oracle", true); return; }
+  const r = await fetch("/api/proposals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, repo, risk_tier, oracles }) });
+  if (!r.ok) { toast("Draft failed: HTTP " + r.status, true); return; }
+  S.draftForm = false; S.view = "proposals";
+  toast("Created Tier-2 Draft Proposal (zero authority until HMAC approved)");
+  await refreshAll();
+}
+async function askExplain(preset) {
+  const inp = document.getElementById("chat-in");
+  const q = (preset || inp.value).trim();
+  if (!q) return;
+  inp.value = "";
+  addMsg("user", q);
+  const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+  const d = await r.json();
+  addMsg("ai", d.explanation || JSON.stringify(d));
+}
+let refreshGen = 0;
+async function refreshAll() {
+  const gen = ++refreshGen;
+  try {
+    const [s, b] = await Promise.all([fetch("/api/snapshot").then(r => r.json()), fetch("/api/backlog").then(r => r.json())]);
+    if (gen !== refreshGen) return;
+    S.snap = s; S.backlog = b; render();
+  } catch (e) { if (gen === refreshGen) toast("Refresh error: " + e.message, true); }
+}
+function connectSSE() {
+  const dot = document.getElementById("sse-dot"), lbl = document.getElementById("sse-label");
+  const es = new EventSource("/events");
+  es.onopen = () => { dot.className = "dot ok"; lbl.textContent = "SSE Live"; };
+  es.onerror = () => { dot.className = "dot warn"; lbl.textContent = "SSE reconnecting..."; };
+  const onEvt = () => { refreshAll(); };
+  ["factory.snapshot", "proposal.created", "proposal.decided", "sprint.scheduled", "control.pause_changed"].forEach(t => es.addEventListener(t, onEvt));
+}
+addMsg("ai", "Connected to live SOV-CLIENT v0.1 BFF. Factory Floor updates automatically over SSE.");
+refreshAll();
+connectSSE();
+</script>
+</body>
+</html>
