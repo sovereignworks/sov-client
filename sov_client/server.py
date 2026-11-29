@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -34,6 +35,7 @@ def create_server(
     allowed_hosts: tuple[str, ...] | None = None,
     backlog_fn=None,
     explain_fn=None,
+    publishing_fn: Callable[[], dict] | None = None,
     ui_html: str | None = None,
     session_ttl_s: float | None = None,
     trusted_proxy_users: tuple[str, ...] | None = None,
@@ -73,13 +75,11 @@ def create_server(
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-
         def setup(self) -> None:
             self.request.settimeout(_CONN_TIMEOUT_S)
             self._raw_header_lines: list[bytes] = []
             self._raw_headers_complete: bool = False
             super().setup()
-
         def parse_request(self) -> bool:
             orig_rfile = self.rfile
             self._raw_header_lines, self.rfile, self._raw_headers_complete = capture_raw_headers(orig_rfile)
@@ -92,10 +92,8 @@ def create_server(
                 return super().parse_request()
             finally:
                 self.rfile = orig_rfile
-
         def log_message(self, fmt, *args):
             return
-
         def _check_host(self) -> bool:
             hosts = self.headers.get_all("Host") or []
             if len(hosts) != 1:
@@ -106,7 +104,6 @@ def create_server(
                 self._send_json(421, {"error": "misdirected"})
                 return False
             return True
-
         def _is_proxy_authed(self) -> bool:
             if proxy_auth is None:
                 return False
@@ -117,7 +114,6 @@ def create_server(
             if not peer_ip.is_loopback:
                 return False
             return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete) is not None
-
         def _check_read_auth(self, *, is_browser_page: bool = False) -> bool:
             if self._is_proxy_authed():
                 return True
@@ -137,7 +133,6 @@ def create_server(
                     extra_headers={"WWW-Authenticate": 'Bearer realm="sov-client"'},
                 )
             return False
-
         def _read_body(self):
             raw = self.headers.get("Content-Length")
             if raw is None or not re.fullmatch(r"[0-9]{1,8}", raw.strip()):
@@ -155,17 +150,14 @@ def create_server(
                 self._send_json(400, {"error": "truncated body"})
                 return _BODY_ERR
             return data
-
         def _json_dict(self, body: bytes) -> dict | None:
             try:
                 obj = json.loads(body.decode("utf-8"))
             except (json.JSONDecodeError, UnicodeDecodeError):
                 return None
             return obj if isinstance(obj, dict) else None
-
         def _send_json(self, code: int, obj: dict, *, extra_headers: dict[str, str] | None = None) -> None:
             self._send_bytes(code, "application/json", json.dumps(obj, separators=(",", ":")).encode("utf-8"), extra_headers=extra_headers)
-
         def _send_bytes(self, code: int, content_type: str, data: bytes, *, extra_headers: dict[str, str] | None = None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
@@ -176,7 +168,6 @@ def create_server(
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
-
         def _require_hmac(self, action: str, payload: dict) -> bool:
             actor = self.headers.get("X-Sov-Actor") or ""
             sig = self.headers.get("X-Sov-Sig") or ""
@@ -184,7 +175,6 @@ def create_server(
                 self._send_json(403, {"error": "forbidden"})
                 return False
             return True
-
         def do_GET(self) -> None:
             if not self._check_host():
                 return
@@ -212,18 +202,24 @@ def create_server(
                         self._send_json(200, backlog_fn())
                     except Exception as exc:
                         self._send_json(200, {"visions": [], "degraded": True, "error": str(exc)})
+            elif path == "/api/publishing":
+                if publishing_fn is None:
+                    self._send_json(200, {"degraded": False, "books": [], "rejected": []})
+                else:
+                    try:
+                        self._send_json(200, publishing_fn())
+                    except Exception as exc:
+                        self._send_json(200, {"degraded": True, "books": [], "rejected": [], "error": str(exc)})
             elif path == "/events":
                 self._handle_sse(parsed)
             else:
                 self._send_json(404, {"error": "not found"})
-
         def _handle_sse(self, parsed) -> None:
             cookie_sid = (
                 None
                 if (self._is_proxy_authed() or authenticator is None or authenticator.is_header_authenticated(self.headers))
                 else authenticator.extract_session_cookie(self.headers)
             )
-
             def _session_ok() -> bool:
                 return cookie_sid is None or (authenticator is not None and authenticator.is_session_active(cookie_sid))
 
