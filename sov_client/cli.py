@@ -11,6 +11,7 @@ from pathlib import Path
 
 from sov_client.auth import validate_read_token, validate_secret_str
 from sov_client.events import EventBus
+from sov_client.publishing_hub import make_publishing_fn
 from sov_client.server import create_server
 from sov_client.store import FactoryStore, HumanAuthority
 
@@ -55,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--durable-db", action="append", default=[], help="Read-only durable_flow SQLite DB")
     p_serve.add_argument("--allowed-host", action="append", default=[], help="Extra allowed Host header")
     p_serve.add_argument("--agile-cmd", default=None, help="Optional read-only agile MCP CLI helper")
+    p_serve.add_argument("--pub-reports-dir", default=None, help="Read-only publishing page-checker JSON reports directory")
     p_serve.add_argument("--allowed-user", action="append", default=[], help="Trusted loopback proxy user (Tailscale Serve / oauth2-proxy)")
     p_serve.add_argument("--proxy-header", action="append", default=[], help="Trusted proxy header name")
 
@@ -95,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         require_auth=True,
         allowed_hosts=allowed,
         backlog_fn=_make_backlog_fn(args.agile_cmd),
+        publishing_fn=make_publishing_fn(Path(args.pub_reports_dir) if args.pub_reports_dir else None),
         ui_html=ui_html,
         trusted_proxy_users=proxy_users,
         trusted_proxy_headers=proxy_hdrs,

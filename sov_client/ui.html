@@ -96,7 +96,7 @@
 </main>
 <div class="toast" id="toast"></div>
 <script>
-const S = { view: "floor", snap: null, backlog: null, draftForm: false };
+const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false };
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function toast(msg, bad) {
   const t = document.getElementById("toast");
@@ -135,6 +135,7 @@ function render() {
     { id: "floor", label: "Live Factory Floor", badge: `${snap.durable_runs.length} runs`, cls: "ok" },
     { id: "sprints", label: "Scheduled Sprints", badge: `${snap.scheduled_sprints.length}`, cls: "" },
     { id: "proposals", label: "Tier-2 Review Queue", badge: `${snap.kpis.review_proposals} review`, cls: snap.kpis.review_proposals ? "warn" : "" },
+    { id: "publishing", label: "Publishing", badge: S.publishing ? `${(S.publishing.books || []).length} books` : "...", cls: (S.publishing && S.publishing.degraded) ? "warn" : "" },
     { id: "backlog", label: "Live Backlog", badge: S.backlog ? `${(S.backlog.visions || []).length} visions` : "...", cls: "" },
   ];
   document.getElementById("sidebar").innerHTML = "<h3>SovWorks Live</h3>" + nav.map(n => `
@@ -216,6 +217,37 @@ function render() {
           </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No draft proposals yet.</td></tr>`}
       </table>
     </div>`;
+  } else if (S.view === "publishing") {
+    const pub = S.publishing || { books: [], rejected: [], degraded: false };
+    html += `<div class="card">
+      <div class="row"><strong>Publishing Hub · Page Checker (Read-Only)</strong>
+        <span class="badge ${pub.degraded ? "bad" : "ok"}">${pub.degraded ? "Degraded" : "Verified Reports"}</span></div>
+      ${pub.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(pub.error)}</p>` : ""}
+      ${(pub.rejected || []).length ? `<p style="font-size:12px;color:var(--muted)">${esc((pub.rejected || []).length)} rejected report file(s).</p>` : ""}
+      ${(pub.books || []).length ? (pub.books || []).map(book => {
+        const findings = Array.isArray(book.findings) ? book.findings : [];
+        const st = book.ok ? "PASS" : "BLOCKED";
+        const cls = book.ok ? "ok" : "bad";
+        return `<div class="card" style="margin-top:10px">
+          <div class="row"><strong>${esc(book.book_title)}</strong><span class="badge ${cls}">${esc(st)}</span></div>
+          <div class="kpi-row" style="margin-top:8px">
+            <div class="kpi"><div class="lbl">Pages</div><div class="val">${esc(book.page_count)}</div></div>
+            <div class="kpi"><div class="lbl">Errors</div><div class="val" style="color:var(--bad)">${esc(book.error_count)}</div></div>
+            <div class="kpi"><div class="lbl">Warnings</div><div class="val" style="color:var(--warn)">${esc(book.warn_count)}</div></div>
+            <div class="kpi"><div class="lbl">VLM Backend</div><div class="val" style="font-size:13px">${esc(book.vlm_backend || "")}</div></div>
+          </div>
+          <p style="font-size:12px;color:var(--muted)">Local VLM queue pages: ${(book.vlm_queue_pages || []).map(pg => esc(pg)).join(", ")}</p>
+          <table>
+            <tr><th>Page</th><th>Code</th><th>Severity</th><th>Message</th></tr>
+            ${findings.length ? findings.map(f => `<tr>
+              <td>${esc(f.page_num)}</td><td><code>${esc(f.code)}</code></td>
+              <td><span class="badge">${esc(f.severity)}</span></td>
+              <td>${esc(f.message)}</td>
+            </tr>`).join("") : `<tr><td colspan="4" style="color:var(--muted)">No findings recorded.</td></tr>`}
+          </table>
+        </div>`;
+      }).join("") : `<p style="color:var(--muted)">No verified publishing reports yet.</p>`}
+    </div>`;
   } else if (S.view === "backlog") {
     const b = S.backlog || { visions: [], degraded: false };
     html += `<div class="card">
@@ -259,9 +291,13 @@ let refreshGen = 0;
 async function refreshAll() {
   const gen = ++refreshGen;
   try {
-    const [s, b] = await Promise.all([fetch("/api/snapshot").then(r => r.json()), fetch("/api/backlog").then(r => r.json())]);
+    const [s, b, pub] = await Promise.all([
+      fetch("/api/snapshot").then(r => r.json()),
+      fetch("/api/backlog").then(r => r.json()),
+      fetch("/api/publishing").then(r => r.json()),
+    ]);
     if (gen !== refreshGen) return;
-    S.snap = s; S.backlog = b; render();
+    S.snap = s; S.backlog = b; S.publishing = pub; render();
   } catch (e) { if (gen === refreshGen) toast("Refresh error: " + e.message, true); }
 }
 function connectSSE() {
