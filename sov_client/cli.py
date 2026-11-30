@@ -4,8 +4,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import signal
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -27,6 +29,18 @@ _CHAT_COMMANDS = ("standup", "ask", "file-story", "approve", "chat")
 
 def _load_secret_env(name: str) -> str:
     return validate_secret_str(os.environ.get(name), name)
+
+
+def _resolve_git_sha() -> str | None:
+    env_sha = os.environ.get("SOV_GIT_SHA", "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{40}", env_sha):
+        return env_sha.lower()
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = out.stdout.strip() if out.returncode == 0 else ""
+    return sha.lower() if re.fullmatch(r"[0-9a-fA-F]{40}", sha) else None
 
 
 def _make_backlog_fn(agile_cmd: str | None):
@@ -280,6 +294,7 @@ def _run_serve(args: argparse.Namespace, authority: HumanAuthority) -> int:
         publishing_fn=publishing_fn,
         explain_fn=chat.as_explain_fn(),
         ui_html=ui_html,
+        git_sha=_resolve_git_sha(),
         trusted_proxy_users=proxy_users,
         trusted_proxy_headers=proxy_hdrs,
     )

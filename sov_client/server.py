@@ -38,6 +38,7 @@ def create_server(
     explain_fn=None,
     publishing_fn: Callable[[], dict] | None = None,
     ui_html: str | None = None,
+    git_sha: str | None = None,
     session_ttl_s: float | None = None,
     trusted_proxy_users: tuple[str, ...] | None = None,
     trusted_proxy_headers: tuple[str, ...] = ("Tailscale-User-Login", "X-Auth-Request-Email"),
@@ -115,6 +116,16 @@ def create_server(
             if not peer_ip.is_loopback:
                 return False
             return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete) is not None
+        def _proxy_actor(self) -> str | None:
+            if proxy_auth is None:
+                return None
+            try:
+                peer_ip = ipaddress.ip_address(self.client_address[0])
+            except (ValueError, IndexError, TypeError):
+                return None
+            if not peer_ip.is_loopback:
+                return None
+            return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete)
         def _expected_scheme(self) -> str:
             if self._is_proxy_authed() and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
                 return "https"
@@ -191,7 +202,10 @@ def create_server(
             if not self._check_read_auth(is_browser_page=(path == "/")):
                 return
             if path == "/health":
-                self._send_json(200, {"ok": True, "service": "sov-client", "paused": store.is_paused()["paused"]})
+                health = {"ok": True, "service": "sov-client", "paused": store.is_paused()["paused"]}
+                if isinstance(git_sha, str) and git_sha:
+                    health["git_sha"] = git_sha
+                self._send_json(200, health)
             elif path == "/":
                 nonce = secrets.token_hex(8)
                 base = ui_html or "<!DOCTYPE html><html><body><h1>sov-client</h1></body></html>"
@@ -356,6 +370,16 @@ def create_server(
             path = urlparse(self.path).path
             if path == "/login":
                 self._handle_login()
+                return
+            if path == "/api/approvals" or re.fullmatch(r"/api/approvals/[^/]+/decide", path):
+                body = self._read_body()
+                if body is _BODY_ERR:
+                    return
+                payload = self._json_dict(body)
+                if payload is None:
+                    self._send_json(400, {"error": "invalid json"})
+                    return
+                self._dispatch_api_post(path, payload)
                 return
             if not self._check_read_auth():
                 return
