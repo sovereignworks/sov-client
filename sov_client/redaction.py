@@ -8,12 +8,12 @@ import re
 _ALLOWED_ENV_KEYS = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TMPDIR")
 _SCRUBBED = "<scrubbed>"
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-_SENSITIVE_KEYS = frozenset("password passwd secret token api_key apikey private_key authorization cookie credential credentials hmac_key access_key auth".split())
-_SENSITIVE_COMPACT = frozenset("password passwd secret token apikey privatekey secretkey hmackey accesskey accesstoken authtoken authorization setcookie cookie credential credentials auth".split())
-_SENSITIVE_KEY_ALT = r"password|passwd|api_?key|private_?key|secret_?key|hmac_?key|access_?key|access_?token|auth_?token|authorization|set[-_]?cookie|credentials?|secret|token|cookie|auth"
+_MASKED_KEYS = frozenset("password passwd secret token api_key apikey private_key authorization cookie credential credentials hmac_key access_key auth".split())
+_MASKED_COMPACT = frozenset("password passwd secret token apikey privatekey secretkey hmackey accesskey accesstoken authtoken authorization setcookie cookie credential credentials auth".split())
+_MASKED_KEY_ALT = r"password|passwd|api_?key|private_?key|secret_?key|hmac_?key|access_?key|access_?token|auth_?token|authorization|set[-_]?cookie|credentials?|secret|token|cookie|auth"
 _KEY_ASSIGN_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])(?:([\"'])((?:[^\"'\\\r\n]|\\[^\r\n]){1,64})\1\s*[:=][ \t]*"
-    r"|(" + _SENSITIVE_KEY_ALT + r")[ \t]*[:=][ \t]*)"
+    r"|(" + _MASKED_KEY_ALT + r")[ \t]*[:=][ \t]*)"
 )
 
 def scrubbed_subprocess_env() -> dict[str, str]:
@@ -80,14 +80,14 @@ def _header_tail_end(text: str, end_idx: int) -> int:
         i += 1
     return i if has_non_ws else end_idx
 
-def _redact_sensitive_assignments(text: str) -> str:
+def _redact_masked_assignments(text: str) -> str:
     parts, pos = [], 0
     for match in _KEY_ASSIGN_RE.finditer(text):
         if match.start() < pos:
             continue
         key_quote = match.group(1) or ""
         key_name = _decode_quoted_key(match.group(2)) if key_quote else match.group(3)
-        if key_quote and not _is_sensitive_key(key_name):
+        if key_quote and not _is_masked_key(key_name):
             continue
         key_name = key_name.lower()
         start = match.end()
@@ -150,31 +150,31 @@ def _redact_sensitive_assignments(text: str) -> str:
     parts.append(text[pos:])
     return "".join(parts)
 
-def scrub_secrets_text(text: str) -> str:
+def redact_text(text: str) -> str:
     if not text:
         return ""
-    out = _redact_sensitive_assignments(_redact_tailnet_hosts(_redact_pem_blocks(text)))
+    out = _redact_masked_assignments(_redact_tailnet_hosts(_redact_pem_blocks(text)))
     out = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", f"Bearer {_SCRUBBED}", out)
     out = re.sub(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b", _SCRUBBED, out)
     return re.sub(r"\bgh[pousr]_[A-Za-z0-9]{8,}\b", _SCRUBBED, out)
 
-def _is_sensitive_key(key: object) -> bool:
+def _is_masked_key(key: object) -> bool:
     compact = re.sub(r"[^a-z0-9]", "", str(key).lower())
     low = str(key).strip().lower().replace("-", "_").replace(" ", "_")
     parts = {part for part in low.split("_") if part}
-    return compact in _SENSITIVE_COMPACT or low in _SENSITIVE_KEYS or bool(parts & _SENSITIVE_KEYS) or any(low == name or low.endswith("_" + name) or low.startswith(name + "_") for name in _SENSITIVE_KEYS)
+    return compact in _MASKED_COMPACT or low in _MASKED_KEYS or bool(parts & _MASKED_KEYS) or any(low == name or low.endswith("_" + name) or low.startswith(name + "_") for name in _MASKED_KEYS)
 
-def scrub_secrets_obj(obj: object) -> object:
+def redact_obj(obj: object) -> object:
     if isinstance(obj, dict):
-        return {(scrub_secrets_text(key) if isinstance(key, str) else key): (_SCRUBBED if _is_sensitive_key(key) else scrub_secrets_obj(value)) for key, value in obj.items()}
+        return {(redact_text(key) if isinstance(key, str) else key): (_SCRUBBED if _is_masked_key(key) else redact_obj(value)) for key, value in obj.items()}
     if isinstance(obj, list):
-        return [scrub_secrets_obj(value) for value in obj]
+        return [redact_obj(value) for value in obj]
     if isinstance(obj, tuple):
-        return tuple(scrub_secrets_obj(value) for value in obj)
+        return tuple(redact_obj(value) for value in obj)
     if isinstance(obj, str):
-        return scrub_secrets_text(obj)
+        return redact_text(obj)
     return obj
 
-
-def sanitize_output(obj: object) -> object:
-    return scrub_secrets_obj(obj)
+scrub_secrets_text = redact_text
+scrub_secrets_obj = redact_obj
+sanitize_output = redact_obj
