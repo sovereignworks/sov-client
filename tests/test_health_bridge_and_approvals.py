@@ -1,0 +1,110 @@
+import http.client
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from sov_client import agent_bridge
+from sov_client.events import EventBus
+from sov_client.server import create_server
+from sov_client.store import FactoryStore, HumanAuthority
+
+USER = "alice@example.com"
+
+
+def _start(git_sha=None):
+    store = FactoryStore(Path(tempfile.mkdtemp()) / "state.db")
+    srv = create_server("127.0.0.1", 0, store, EventBus(), HumanAuthority(b"0123456789abcdef0123"), trusted_proxy_users=(USER,), git_sha=git_sha)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def _req(srv, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+    payload = json.dumps(body) if body is not None else None
+    conn.request(method, path, body=payload, headers=headers or {})
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp.status, json.loads(data) if data else {}
+
+
+def _proxy(srv):
+    return {"Tailscale-User-Login": USER, "Origin": f"http://127.0.0.1:{srv.server_address[1]}", "Content-Type": "application/json"}
+
+
+class HealthBridgeApprovalsTests(unittest.TestCase):
+    def setUp(self):
+        self.servers = []
+
+    def tearDown(self):
+        for srv in self.servers:
+            srv.shutdown()
+            srv.server_close()
+
+    def start(self, git_sha=None):
+        srv = _start(git_sha)
+        self.servers.append(srv)
+        return srv
+
+    def test_bridge_fails_closed_without_env(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(sys, "stdin", io.StringIO("hello")):
+                with mock.patch.object(sys, "stderr", io.StringIO()):
+                    self.assertEqual(agent_bridge.main(), 1)
+        with mock.patch.dict(os.environ, {"SOV_AGENT_V1_URL": "https://example.invalid"}, clear=True):
+            with mock.patch.object(sys, "stdin", io.StringIO("hello")):
+                with mock.patch.object(sys, "stderr", io.StringIO()):
+                    self.assertEqual(agent_bridge.main(), 1)
+
+    def test_bridge_returns_answer_from_http_fn(self):
+        def fake(method, url, headers, payload):
+            if method == "POST":
+                return {"id": "c1", "status": "queued"}
+            return {"status": "completed", "answer": "done"}
+
+        answer = agent_bridge.call_agent("hi", broker_url="https://example.invalid", token="x" * 20, http_fn=fake)
+        self.assertEqual(answer, "done")
+
+    def test_health_git_sha_included_and_omitted(self):
+        srv = self.start(git_sha="a" * 40)
+        status, body = _req(srv, "GET", "/health", headers=_proxy(srv))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["git_sha"], "a" * 40)
+        srv2 = self.start(git_sha=None)
+        status, body = _req(srv2, "GET", "/health", headers=_proxy(srv2))
+        self.assertEqual(status, 200)
+        self.assertNotIn("git_sha", body)
+
+    def test_approvals_reject_without_proxy_or_origin(self):
+        srv = self.start()
+        payload = {"title": "T", "repo": "r", "risk_tier": "low", "oracles": ["ok"]}
+        status, _ = _req(srv, "POST", "/api/approvals", payload, {"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        headers = {"Tailscale-User-Login": USER, "Content-Type": "application/json"}
+        status, _ = _req(srv, "POST", "/api/approvals", payload, headers)
+        self.assertEqual(status, 403)
+
+    def test_approvals_create_decide_and_hash_mismatch(self):
+        srv = self.start()
+        headers = _proxy(srv)
+        payload = {"title": "Ship it", "repo": "org/repo", "risk_tier": "low", "oracles": ["tests pass"], "summary": "Small change"}
+        status, prop = _req(srv, "POST", "/api/approvals", payload, headers)
+        self.assertEqual(status, 201)
+        self.assertTrue(prop["content_hash"])
+        pid = prop["proposal_id"]
+        path = f"/api/approvals/{pid}/decide"
+        status, _ = _req(srv, "POST", path, {"decision": "approve", "content_hash": "0" * 64}, headers)
+        self.assertEqual(status, 409)
+        status, body = _req(srv, "POST", path, {"decision": "approve", "content_hash": prop["content_hash"]}, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "approved")
+
+
+if __name__ == "__main__":
+    unittest.main()

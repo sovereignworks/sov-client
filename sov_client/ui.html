@@ -96,7 +96,7 @@
 </main>
 <div class="toast" id="toast"></div>
 <script>
-const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false, asking: false };
+const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false, asking: false, deciding: false };
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function olderLabel(r) {
   const d = String(r.updated_at || r.created_at || "").slice(0, 10);
@@ -208,21 +208,18 @@ function render() {
       </table>
     </div>`;
   } else if (S.view === "proposals") {
-    html += `<div class="card">
-      <div class="row"><strong>Pending Decisions</strong><span class="badge">Requires Signed Approval</span></div>
-      <table>
-        <tr><th>ID</th><th>Title</th><th>Repo</th><th>Risk</th><th>Status</th><th>Checks</th></tr>
-        ${snap.draft_proposals.length ? snap.draft_proposals.map(pr => `
-          <tr>
-            <td><code>${esc(pr.proposal_id)}</code></td>
-            <td><strong>${esc(pr.title)}</strong></td>
-            <td><code>${esc(pr.repo)}</code></td>
-            <td><span class="badge ${pr.risk_tier==='low'?'ok':pr.risk_tier==='high'?'bad':'warn'}">${esc(pr.risk_tier)}</span></td>
-            <td><span class="badge ${pr.status==='approved'?'ok':pr.status==='rejected'?'bad':'warn'}">${esc(pr.status)}</span></td>
-            <td>${(pr.oracles||[]).map(o => `<div>• ${esc(o)}</div>`).join("")}</td>
-          </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No draft proposals yet.</td></tr>`}
-      </table>
-    </div>`;
+    html += `<div class="row" style="margin-bottom:12px"><strong>Pending Decisions</strong><button class="btn primary" onclick="openDraftModal()">+ New Proposal</button></div>`;
+    html += snap.draft_proposals.length ? snap.draft_proposals.map(pr => `
+      <div class="card ${pr.status==='review'?'review':''}">
+        <div class="row"><strong>${esc(pr.title)}</strong><span class="badge ${pr.status==='approved'?'ok':pr.status==='rejected'?'bad':'warn'}">${esc(pr.status)}</span></div>
+        ${pr.summary ? `<p style="font-size:13px">${esc(pr.summary)}</p>` : ""}
+        <p style="font-size:12.5px;color:var(--muted)">Repo: <code>${esc(pr.repo)}</code></p>
+        <p><span class="badge ${pr.risk_tier==='low'?'ok':pr.risk_tier==='high'?'bad':'warn'}">${esc(pr.risk_tier==='low'?'Low risk':pr.risk_tier==='high'?'High risk':'Medium risk')}</span></p>
+        <h3>Success Checks</h3>
+        <ul style="margin:6px 0;font-size:13px">${(pr.oracles||[]).map(o => `<li>${esc(o)}</li>`).join("")}</ul>
+        <p style="font-size:12px;color:var(--muted)">Version Hash: <code>sha256:${esc((pr.content_hash||"").slice(0,12))}</code></p>
+        ${pr.status==='review' ? `<div class="row" style="margin-top:10px"><span></span><span style="display:flex;gap:6px"><button class="btn ok" onclick="decideApproval('${esc(pr.proposal_id)}','approve','${esc(pr.content_hash||"")}')">Approve</button><button class="btn danger" onclick="decideApproval('${esc(pr.proposal_id)}','reject','${esc(pr.content_hash||"")}')">Reject</button></span></div>` : ""}
+      </div>`).join("") : `<div class="card" style="color:var(--muted)">No draft proposals yet.</div>`;
   } else if (S.view === "publishing") {
     const pub = S.publishing || { books: [], rejected: [], degraded: false };
     html += `<div class="card">
@@ -277,11 +274,33 @@ async function submitProposal() {
   const risk_tier = document.getElementById("dp-risk").value;
   const oracles = document.getElementById("dp-oracles").value.split("\n").map(s => s.trim()).filter(Boolean);
   if (!title || !repo || !oracles.length) { toast("Fill title, repo, and at least one check", true); return; }
-  const r = await fetch("/api/proposals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, repo, risk_tier, oracles }) });
-  if (!r.ok) { toast("Draft failed: HTTP " + r.status, true); return; }
-  S.draftForm = false; S.view = "proposals";
-  toast("Created Draft Proposal (zero authority until Signed Approval)");
-  await refreshAll();
+  try {
+    const r = await fetch("/api/approvals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, repo, risk_tier, oracles }) });
+    let d = {};
+    try { d = await r.json(); } catch (_) { d = {}; }
+    if (!r.ok) { toast("Draft failed: " + (d.error || ("HTTP " + r.status)), true); return; }
+    S.draftForm = false; S.view = "proposals";
+    toast("Created Draft Proposal");
+    await refreshAll();
+  } catch (err) {
+    toast("Draft error: " + (err && err.message ? err.message : String(err)), true);
+  }
+}
+async function decideApproval(proposal_id, decision, content_hash) {
+  if (S.deciding) return;
+  S.deciding = true;
+  try {
+    const r = await fetch("/api/approvals/" + encodeURIComponent(proposal_id) + "/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, content_hash }) });
+    let d = {};
+    try { d = await r.json(); } catch (_) { d = {}; }
+    if (!r.ok) { toast("Decision failed: " + (d.error || ("HTTP " + r.status)), true); return; }
+    toast(decision === "approve" ? "Approved" : "Rejected");
+    await refreshAll();
+  } catch (err) {
+    toast("Decision error: " + (err && err.message ? err.message : String(err)), true);
+  } finally {
+    S.deciding = false;
+  }
 }
 async function askExplain(preset) {
   if (S.asking) return;

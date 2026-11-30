@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS draft_proposals (
 """
 
 
+def proposal_content_hash(title: str, repo: str, risk_tier: str, oracles: list[str], summary: str) -> str:
+    canonical = {"title": title, "repo": repo, "risk_tier": risk_tier, "oracles": oracles, "summary": summary}
+    body = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(body).hexdigest()
+
+
 def _row_keys(row: sqlite3.Row) -> set[str]:
     return set(row.keys())
 
@@ -203,7 +209,7 @@ class FactoryStore:
             row = conn.execute("SELECT * FROM draft_proposals WHERE id=?", (pid,)).fetchone()
         return self._proposal_row(row)
 
-    def decide_proposal(self, proposal_id: str, decision: str, actor: str) -> dict:
+    def decide_proposal(self, proposal_id: str, decision: str, actor: str, *, expected_hash: str | None = None) -> dict:
         if decision not in {"approve", "reject"}:
             raise ValueError("invalid decision")
         if not isinstance(actor, str) or not actor.strip():
@@ -213,6 +219,10 @@ class FactoryStore:
             row = conn.execute("SELECT * FROM draft_proposals WHERE id=?", (proposal_id,)).fetchone()
             if row is None:
                 raise ValueError("proposal not found")
+            if expected_hash is not None:
+                actual = proposal_content_hash(row["title"], row["repo"], row["risk_tier"], json.loads(row["oracles_json"]), row["summary"])
+                if not hmac.compare_digest(actual, str(expected_hash).strip()):
+                    raise ValueError("content_hash mismatch")
             if row["status"] != "review":
                 raise ValueError("proposal already decided")
             if decision == "approve":
@@ -357,6 +367,7 @@ class FactoryStore:
             "oracles": json.loads(row["oracles_json"]),
             "summary": row["summary"],
             "status": row["status"],
+            "content_hash": proposal_content_hash(row["title"], row["repo"], row["risk_tier"], json.loads(row["oracles_json"]), row["summary"]),
         }
 
     @staticmethod
