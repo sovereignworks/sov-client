@@ -68,13 +68,25 @@ class HealthBridgeApprovalsTests(unittest.TestCase):
         def fake(method, url, headers, payload):
             if method == "POST":
                 seen.update(payload)
-                return {"id": "c1", "state": "queued"}
+                return {"id": "c1", "state": "running"}
             return {"state": "completed", "outcome": {"answer": "done"}}
 
         answer = agent_bridge.call_agent("hi", broker_url="https://example.invalid", token="x" * 20, http_fn=fake)
         self.assertEqual(answer, "done")
         self.assertEqual(seen["schema_version"], 1)
         self.assertEqual(seen["select"], {"client": "codex", "service": "openai-sub", "model": "gpt-6-astra"})
+
+    def test_bridge_prefers_idle_lane_from_capacity(self):
+        cap = {"clients": {"codex": {"workers_unheld": 1, "running_or_queued": 4}, "muse": {"workers_unheld": 1, "running_or_queued": 0}}}
+        fake = lambda m, u, h, p: cap if u.endswith("/v1/capacity") else {"answer": p["select"]["client"]}
+        self.assertEqual(agent_bridge.call_agent("hi", broker_url="https://x", token="t", http_fn=fake), "muse")
+
+    def test_bridge_fails_over_immediately_on_queued(self):
+        calls = []
+        fake = lambda m, u, h, p: {} if u.endswith("/v1/capacity") else (calls.append(p["select"]["client"]) or ({"id": "c1", "state": "queued"} if len(calls) == 1 else {"answer": "ok"}))
+        with mock.patch.object(agent_bridge.time, "sleep") as slp:
+            self.assertEqual(agent_bridge.call_agent("hi", broker_url="https://x", token="t", http_fn=fake), "ok")
+        slp.assert_not_called()
 
     def test_health_git_sha_included_and_omitted(self):
         srv = self.start(git_sha="a" * 40)
