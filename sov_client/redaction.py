@@ -174,3 +174,7 @@ def scrub_secrets_obj(obj: object) -> object:
     if isinstance(obj, str):
         return scrub_secrets_text(obj)
     return obj
+
+
+def sanitize_output(obj: object) -> object:
+    return scrub_secrets_obj(obj)
