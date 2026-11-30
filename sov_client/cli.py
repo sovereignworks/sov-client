@@ -12,7 +12,7 @@ from pathlib import Path
 
 from sov_client.auth import validate_read_token, validate_secret_str
 from sov_client.events import EventBus
-from sov_client.redaction import sanitize_output
+from sov_client.redaction import redact_obj
 from sov_client.operator_chat import (
     AgileToolClient,
     OperatorChat,
@@ -94,7 +94,7 @@ def _make_operator_chat(
 
 
 def _print_result(out: dict, as_json: bool) -> None:
-    scrubbed = sanitize_output(out)
+    scrubbed = redact_obj(out)
     safe = scrubbed if isinstance(scrubbed, dict) else {}
     if as_json:
         sys.stdout.write(json.dumps(safe, indent=2, default=str) + "\n")
@@ -114,7 +114,7 @@ def _run_chat_repl(chat: OperatorChat, actor: str) -> int:
             if question:
                 return 0
             continue
-        out = sanitize_output(chat.handle(question, actor=actor, confirm=False))
+        out = redact_obj(chat.handle(question, actor=actor, confirm=False))
         sys.stdout.write(str(out.get("reply", "")) + "\n")
         if out.get("needs_confirm"):
             try:
@@ -123,7 +123,7 @@ def _run_chat_repl(chat: OperatorChat, actor: str) -> int:
                 print()
                 return 0
             if answer in ("y", "yes"):
-                confirmed = sanitize_output(chat.handle(question, actor=actor, confirm=True))
+                confirmed = redact_obj(chat.handle(question, actor=actor, confirm=True))
                 sys.stdout.write(str(confirmed.get("reply", "")) + "\n")
 
 
