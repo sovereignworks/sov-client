@@ -74,6 +74,7 @@ class HealthBridgeApprovalsTests(unittest.TestCase):
         answer = agent_bridge.call_agent("hi", broker_url="https://example.invalid", token="x" * 20, http_fn=fake)
         self.assertEqual(answer, "done")
         self.assertEqual(seen["schema_version"], 1)
+        self.assertTrue(seen["deadline_s"] >= 30)
         self.assertEqual(seen["select"], {"client": "codex", "service": "openai-sub", "model": "gpt-6-astra"})
 
     def test_bridge_prefers_idle_lane_from_capacity(self):
