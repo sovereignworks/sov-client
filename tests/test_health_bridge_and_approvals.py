@@ -63,13 +63,18 @@ class HealthBridgeApprovalsTests(unittest.TestCase):
                     self.assertEqual(agent_bridge.main(), 1)
 
     def test_bridge_returns_answer_from_http_fn(self):
+        seen = {}
+
         def fake(method, url, headers, payload):
             if method == "POST":
-                return {"id": "c1", "status": "queued"}
-            return {"status": "completed", "answer": "done"}
+                seen.update(payload)
+                return {"id": "c1", "state": "queued"}
+            return {"state": "completed", "outcome": {"answer": "done"}}
 
         answer = agent_bridge.call_agent("hi", broker_url="https://example.invalid", token="x" * 20, http_fn=fake)
         self.assertEqual(answer, "done")
+        self.assertEqual(seen["schema_version"], 1)
+        self.assertEqual(seen["select"], {"client": "codex", "service": "openai-sub", "model": "gpt-6-astra"})
 
     def test_health_git_sha_included_and_omitted(self):
         srv = self.start(git_sha="a" * 40)

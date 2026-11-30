@@ -24,8 +24,11 @@ def _answer(data):
     for key in ("answer", "output", "text"):
         if isinstance(data.get(key), str) and data[key]:
             return data[key]
-    result = data.get("result")
-    return _answer(result) if isinstance(result, dict) else ""
+    for key in ("result", "outcome"):
+        nested = data.get(key)
+        if isinstance(nested, dict) and _answer(nested):
+            return _answer(nested)
+    return ""
 
 
 def call_agent(prompt: str, *, broker_url: str, token: str, http_fn=None) -> str:
@@ -34,7 +37,7 @@ def call_agent(prompt: str, *, broker_url: str, token: str, http_fn=None) -> str
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     for lane, provider, model in LANES:
         try:
-            payload = {"lane": lane, "provider": provider, "model": model, "prompt": prompt, "wait_s": 20, "deadline_s": 30, "effort": "low", "story_id": "6818b6a6", "idempotency_key": uuid.uuid4().hex}
+            payload = {"schema_version": 1, "select": {"client": lane, "service": provider, "model": model}, "wait_s": 20, "deadline_s": 30, "prompt": prompt, "story_id": "6818b6a6", "idempotency_key": uuid.uuid4().hex, "effort": "low"}
             data = http("POST", f"{base}/v1/calls", headers, payload)
             if _answer(data):
                 return _answer(data)
@@ -47,7 +50,7 @@ def call_agent(prompt: str, *, broker_url: str, token: str, http_fn=None) -> str
                 data = http("GET", f"{base}/v1/calls/{cid}?wait_s=0", headers, None)
                 if _answer(data):
                     return _answer(data)
-                if isinstance(data, dict) and data.get("status") not in ("queued", "running", None):
+                if isinstance(data, dict) and (data.get("state") or data.get("status")) not in ("queued", "running", None):
                     break
         except Exception:
             continue
