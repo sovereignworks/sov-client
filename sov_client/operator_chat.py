@@ -244,7 +244,7 @@ class AgileToolClient:
 
 class SubprocessAgentBridge:
     """Run an agent command with scrubbed prompt on stdin."""
-    def __init__(self, cmd: str, timeout_s: float = 90.0) -> None:
+    def __init__(self, cmd: str, timeout_s: float = 35.0) -> None:
         self.cmd = cmd
         self.timeout_s = timeout_s
     def __call__(self, prompt: str) -> str:
@@ -308,11 +308,26 @@ def _publishing_counts(data: object) -> dict:
         if isinstance(counts, dict):
             return {str(k): v for k, v in counts.items() if isinstance(v, int)}
         numeric = {str(k): v for k, v in data.items() if isinstance(v, int)}
+        if isinstance(data.get("books"), list):
+            return {**numeric, "total": len(data["books"])}
         if numeric:
             return numeric
     if isinstance(data, list):
         return {"total": len(data)}
     return {}
+
+def _prompt_context(ctx: dict) -> dict:
+    g = lambda item, *ks: next((str(item[k]) for k in ks if isinstance(item, dict) and item.get(k)), "") if isinstance(item, dict) else str(item or "")
+    sprint = lambda x: {"name": g(x, "name", "id", "sprint_id")[:80], "status": g(x, "status", "state")[:40], "goal": g(x, "goal", "title", "summary")[:120]}
+    titled = lambda x: {"id": g(x, "id", "vision_id", "story_id")[:80], "title": g(x, "title", "name")[:80]}
+    run = lambda x: {"id": g(x, "id", "run_id")[:80], "status": g(x, "status", "state")[:40], "title": g(x, "title", "workflow_name", "name")[:80], "note": g(x, "note", "summary")[:120]}
+    def book(x):
+        raw = x.get("issue_count", x.get("issues", "")) if isinstance(x, dict) else ""
+        return {"title": g(x, "title", "name", "book_title")[:80], "status": g(x, "status", "verdict")[:40], "issue_count": len(raw) if isinstance(raw, list) else raw}
+    pub = ctx.get("publishing") if isinstance(ctx.get("publishing"), dict) else {}
+    books = pub.get("books") if isinstance(pub.get("books"), list) else []
+    lst = lambda key, fn, n: [fn(x) for x in (ctx.get(key) or [])[:n]]
+    return {"counts": ctx.get("counts") or {}, "running_sprints": lst("running_sprints", sprint, 8), "planned_sprints": lst("planned_sprints", sprint, 8), "visions": lst("visions", titled, 25), "pending_acceptances": lst("pending_acceptances", titled, 10), "recent_runs": lst("recent_runs", run, 8), "older_runs": lst("older_runs", run, 5), "publishing_books": [book(x) for x in books[:10]], "degraded": bool(ctx.get("degraded")), "errors": [str(e)[:120] for e in (ctx.get("errors") or [])[:5]]}
 
 def _sprint_groups(sprints: list) -> tuple[list, list]:
     running, planned = [], []
@@ -356,13 +371,28 @@ class OperatorChat:
         c = ctx["counts"]
         text = (f"Standup: {c['visions']} vision(s), {c['running_sprints']} running sprint(s), {c['planned_sprints']} planned sprint(s), {c['pending_acceptances']} pending acceptance(s), {c['recent_runs']} recent run(s), {c['older_runs']} older run(s), publishing total {c['publishing_total']}.")
         return text + (" Some live sources were unavailable." if ctx["degraded"] else "")
-    def _model_reply(self, ctx: dict, suffix: str) -> tuple[str, str]:
-        fallback = self._deterministic_standup(ctx)
+    def _deterministic_answer(self, ctx: dict, question: str) -> str:
+        low = (question or "").lower()
+        nm = lambda item, *ks: next((str(item[k]) for k in ks if isinstance(item, dict) and item.get(k)), "") if isinstance(item, dict) else str(item or "")
+        if "sprint" in low:
+            lines = [f"- {nm(s, 'name', 'id', 'sprint_id', 'title')}: {nm(s, 'goal', 'summary')}" for s in (ctx.get("running_sprints") or [])]
+            return "Running sprints:\n" + ("\n".join(lines) if lines else "None running.") + f"\nPlanned sprints: {len(ctx.get('planned_sprints') or [])}."
+        if "book" in low or "publish" in low:
+            pub = ctx.get("publishing") if isinstance(ctx.get("publishing"), dict) else {}
+            books = pub.get("books") if isinstance(pub.get("books"), list) else []
+            lines = [f"- {nm(b, 'title', 'name', 'book_title')}: {nm(b, 'status', 'verdict') or 'unknown'}" for b in books]
+            return "Publishing books:\n" + ("\n".join(lines) if lines else "No books found.")
+        if "vision" in low or "backlog" in low:
+            return f"{len(ctx.get('visions') or [])} vision(s): " + ("; ".join(nm(v, 'title', 'name') for v in (ctx.get('visions') or [])[:8]) or "none listed") + "."
+        names = [nm(s, "name", "id", "sprint_id", "title") for s in (ctx.get("running_sprints") or [])]
+        return self._deterministic_standup(ctx) + (f" Running: {', '.join(names)}." if names else "")
+    def _model_reply(self, ctx: dict, suffix: str, fallback: str | None = None) -> tuple[str, str]:
+        fallback = fallback if fallback is not None else self._deterministic_standup(ctx)
         if self.model_fn is None:
             return fallback, "deterministic"
-        scrubbed_ctx = redact_obj(ctx)
+        scrubbed_ctx = redact_obj(_prompt_context(redact_obj(ctx)))
         context = redact_text(json.dumps(scrubbed_ctx, default=str))
-        prompt = redact_text(ROLE_PACK + "\nLive context:\n" + context + "\n" + redact_text(suffix))
+        prompt = redact_text(ROLE_PACK + "\nLive context:\n" + context[:6000] + "\n" + redact_text(suffix))
         try:
             answer = self.model_fn(prompt)
             if answer and str(answer).strip():
@@ -425,7 +455,7 @@ class OperatorChat:
         return redact_obj(result)
     def _general_answer(self, question: str) -> dict:
         ctx = self.build_live_context()
-        reply, source = self._model_reply(ctx, "Question: " + redact_text(question))
+        reply, source = self._model_reply(ctx, "Question: " + redact_text(question), fallback=self._deterministic_answer(ctx, question))
         result = _base_reply(reply, "qa", ctx["counts"], source=source)
         return redact_obj(result)
     def handle(self, question: str, *, actor: str = "owner", confirm: bool = False) -> dict:
