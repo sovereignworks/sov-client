@@ -115,6 +115,10 @@ def create_server(
             if not peer_ip.is_loopback:
                 return False
             return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete) is not None
+        def _expected_scheme(self) -> str:
+            if self._is_proxy_authed() and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
+                return "https"
+            return "http"
         def _check_read_auth(self, *, is_browser_page: bool = False) -> bool:
             if self._is_proxy_authed():
                 return True
@@ -316,7 +320,7 @@ def create_server(
                 bus.unsubscribe(sub)
 
         def _handle_login(self) -> None:
-            if not is_same_origin(self.headers, require_header=False):
+            if not is_same_origin(self.headers, require_header=False, expected_scheme=self._expected_scheme()):
                 self._send_json(403, {"error": "cross-origin login rejected"})
                 return
             body = self._read_body()
@@ -357,7 +361,7 @@ def create_server(
                 return
             verified_hdr = bool((authenticator and authenticator.is_header_authenticated(self.headers)) or self._is_proxy_authed())
             if path == "/logout":
-                if not verified_hdr and not is_same_origin(self.headers, require_header=True):
+                if not verified_hdr and not is_same_origin(self.headers, require_header=True, expected_scheme=self._expected_scheme()):
                     self._send_json(403, {"error": "csrf origin check failed"})
                     return
                 if authenticator is not None:
@@ -383,7 +387,7 @@ def create_server(
                 )
                 if not bearer_auth:
                     ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-                    if not is_same_origin(self.headers, require_header=True) or ctype != "application/json":
+                    if not is_same_origin(self.headers, require_header=True, expected_scheme=self._expected_scheme()) or ctype != "application/json":
                         self._send_json(403, {"error": "csrf origin or content-type check failed"})
                         return
             self._dispatch_api_post(path, payload)
