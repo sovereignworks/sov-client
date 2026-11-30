@@ -14,8 +14,18 @@ LANES = (("codex", "openai-sub", "gpt-6-astra"), ("muse", "muse-sub", "muse-wond
 def _default_http(method, url, headers, payload):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=35) as resp:
+    with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _ordered_lanes(base, headers, http):
+    try:
+        data = http("GET", f"{base}/v1/capacity", headers, None)
+        clients = (data.get("clients") or {}) if isinstance(data, dict) else {}
+    except Exception:
+        return LANES
+    key = lambda lane: 0 if (u := (c := clients.get(lane[0]) or {}).get("workers_unheld") or 0) and u > (c.get("running_or_queued") or 0) else 1 if u else 2
+    return tuple(sorted(LANES, key=key))
 
 
 def _answer(data):
@@ -35,16 +45,21 @@ def call_agent(prompt: str, *, broker_url: str, token: str, http_fn=None) -> str
     http = http_fn or _default_http
     base = broker_url.rstrip("/")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    for lane, provider, model in LANES:
+    for lane, provider, model in _ordered_lanes(base, headers, http):
         try:
-            payload = {"schema_version": 1, "select": {"client": lane, "service": provider, "model": model}, "wait_s": 20, "deadline_s": 30, "prompt": prompt, "story_id": "6818b6a6", "idempotency_key": uuid.uuid4().hex, "effort": "low"}
+            payload = {"schema_version": 1, "select": {"client": lane, "service": provider, "model": model}, "wait_s": 12, "deadline_s": 25, "prompt": prompt, "story_id": "6818b6a6", "idempotency_key": uuid.uuid4().hex, "effort": "low"}
             data = http("POST", f"{base}/v1/calls", headers, payload)
             if _answer(data):
                 return _answer(data)
+            st = (data.get("state") or data.get("status")) if isinstance(data, dict) else None
+            if st == "queued":
+                continue
+            if st not in ("running", None):
+                continue
             cid = str(data.get("id") or data.get("call_id") or "") if isinstance(data, dict) else ""
             if not cid:
                 continue
-            deadline = time.time() + 25
+            deadline = time.time() + 10
             while time.time() < deadline:
                 time.sleep(1)
                 data = http("GET", f"{base}/v1/calls/{cid}?wait_s=0", headers, None)
