@@ -45,6 +45,17 @@ def _make_backlog_fn(agile_cmd: str | None):
     return _fetch
 
 
+def _resolve_publishing_fn(pub_reports_dir: str | None, *, allow_unkeyed: bool) -> object:
+    if not pub_reports_dir:
+        return None
+    raw_key = os.environ.get("SOV_PUB_REPORTS_HMAC_KEY", "").strip()
+    if raw_key:
+        return make_publishing_fn(Path(pub_reports_dir), hmac_key=raw_key.encode("utf-8"))
+    if allow_unkeyed:
+        return make_publishing_fn(Path(pub_reports_dir), hmac_key=None)
+    raise ValueError("SOV_PUB_REPORTS_HMAC_KEY (>=16 bytes) is required with --pub-reports-dir unless --allow-unkeyed-pub-reports is explicitly set")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sov-client")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -57,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--allowed-host", action="append", default=[], help="Extra allowed Host header")
     p_serve.add_argument("--agile-cmd", default=None, help="Optional read-only agile MCP CLI helper")
     p_serve.add_argument("--pub-reports-dir", default=None, help="Read-only publishing page-checker JSON reports directory")
+    p_serve.add_argument("--allow-unkeyed-pub-reports", action="store_true", help="Dev/preview opt-in: allow publishing reports without SOV_PUB_REPORTS_HMAC_KEY")
     p_serve.add_argument("--allowed-user", action="append", default=[], help="Trusted loopback proxy user (Tailscale Serve / oauth2-proxy)")
     p_serve.add_argument("--proxy-header", action="append", default=[], help="Trusted proxy header name")
 
@@ -97,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         require_auth=True,
         allowed_hosts=allowed,
         backlog_fn=_make_backlog_fn(args.agile_cmd),
-        publishing_fn=make_publishing_fn(Path(args.pub_reports_dir) if args.pub_reports_dir else None),
+        publishing_fn=_resolve_publishing_fn(args.pub_reports_dir, allow_unkeyed=bool(args.allow_unkeyed_pub_reports)),
         ui_html=ui_html,
         trusted_proxy_users=proxy_users,
         trusted_proxy_headers=proxy_hdrs,

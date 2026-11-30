@@ -63,11 +63,11 @@ def _read_regular_at(dir_fd: int, name: str, max_bytes: int) -> tuple[bytes | No
         os.close(fd)
 
 
-def _verify_digest(body: dict[str, Any]) -> str | None:
+def _verify_digest(body: dict[str, Any], *, hmac_key: bytes | None = None) -> str | None:
     digest = body.get("report_sha256")
     if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
         return "invalid report_sha256"
-    unsigned = {k: v for k, v in body.items() if k != "report_sha256"}
+    unsigned = {k: v for k, v in body.items() if k not in ("report_sha256", "report_hmac_sha256")}
     try:
         raw = json.dumps(unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, RecursionError):
@@ -75,11 +75,18 @@ def _verify_digest(body: dict[str, Any]) -> str | None:
     expected = hashlib.sha256(raw).hexdigest()
     if not hmac.compare_digest(expected.encode("ascii"), digest.encode("ascii")):
         return "tampered digest"
+    if hmac_key is not None:
+        mac = body.get("report_hmac_sha256")
+        if not isinstance(mac, str) or _SHA256_RE.fullmatch(mac) is None:
+            return "missing or invalid report_hmac_sha256"
+        expected_mac = hmac.new(hmac_key, raw, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_mac.encode("ascii"), mac.encode("ascii")):
+            return "tampered hmac"
     return None
 
 
-def _validate_report(body: dict[str, Any]) -> str | None:
-    err = _verify_digest(body)
+def _validate_report(body: dict[str, Any], *, hmac_key: bytes | None = None) -> str | None:
+    err = _verify_digest(body, hmac_key=hmac_key)
     if err:
         return err
     title = body.get("book_title")
@@ -107,9 +114,12 @@ def load_publishing_reports(
     *,
     max_files: int = 64,
     max_bytes: int = 1024 * 1024,
+    hmac_key: bytes | None = None,
 ) -> dict:
     if not _pos_int(max_files) or not _pos_int(max_bytes):
         raise ValueError("max_files and max_bytes must be positive ints")
+    if hmac_key is not None and (not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < 16):
+        raise ValueError("hmac_key must be bytes of at least 16 bytes")
     rejected: list[dict[str, str]] = []
     try:
         dir_fd = os.open(reports_dir, _O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
@@ -151,7 +161,7 @@ def load_publishing_reports(
             if type(parsed) is not dict:
                 _reject(rejected, name, "json must be an object")
                 continue
-            reason = _validate_report(parsed)
+            reason = _validate_report(parsed, hmac_key=hmac_key)
             if reason:
                 _reject(rejected, name, reason)
                 continue
@@ -161,7 +171,9 @@ def load_publishing_reports(
         os.close(dir_fd)
 
 
-def make_publishing_fn(reports_dir: Path | None) -> Callable[[], dict]:
+def make_publishing_fn(reports_dir: Path | None, *, hmac_key: bytes | None = None) -> Callable[[], dict]:
+    if hmac_key is not None and (not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < 16):
+        raise ValueError("hmac_key must be bytes of at least 16 bytes")
     if reports_dir is None:
 
         def _empty() -> dict:
@@ -170,6 +182,6 @@ def make_publishing_fn(reports_dir: Path | None) -> Callable[[], dict]:
         return _empty
 
     def _load() -> dict:
-        return load_publishing_reports(reports_dir)
+        return load_publishing_reports(reports_dir, hmac_key=hmac_key)
 
     return _load

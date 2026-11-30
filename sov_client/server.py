@@ -355,8 +355,8 @@ def create_server(
                 return
             if not self._check_read_auth():
                 return
+            verified_hdr = bool((authenticator and authenticator.is_header_authenticated(self.headers)) or self._is_proxy_authed())
             if path == "/logout":
-                verified_hdr = bool((authenticator and authenticator.is_header_authenticated(self.headers)) or self._is_proxy_authed())
                 if not verified_hdr and not is_same_origin(self.headers, require_header=True):
                     self._send_json(403, {"error": "csrf origin check failed"})
                     return
@@ -375,6 +375,17 @@ def create_server(
             if payload is None:
                 self._send_json(400, {"error": "invalid json"})
                 return
+            if path == "/api/explain":
+                bearer_auth = bool(
+                    authenticator
+                    and (self.headers.get("Authorization") or "").startswith("Bearer ")
+                    and authenticator.is_header_authenticated(self.headers)
+                )
+                if not bearer_auth:
+                    ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    if not is_same_origin(self.headers, require_header=True) or ctype != "application/json":
+                        self._send_json(403, {"error": "csrf origin or content-type check failed"})
+                        return
             self._dispatch_api_post(path, payload)
 
         def _dispatch_api_post(self, path: str, payload: dict) -> None:
