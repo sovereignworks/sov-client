@@ -12,6 +12,8 @@ from typing import Callable
 
 from sov_client.redaction import (
     _SCRUBBED,
+    redact_obj,
+    redact_text,
     scrub_secrets_obj,
     scrub_secrets_text,
     scrubbed_subprocess_env,
@@ -88,12 +90,12 @@ def _extract_id(result: object) -> str:
 def _base_reply(reply: str, mode: str, counts: dict | None = None, **extra: object) -> dict:
     out = {"reply": reply, "explanation": reply, "mode": mode, "counts": counts if counts is not None else {}}
     out.update(extra)
-    scrubbed = scrub_secrets_obj(out)
+    scrubbed = redact_obj(out)
     return scrubbed if isinstance(scrubbed, dict) else out
 
 def _refusal(topic: str, **extra: object) -> dict:
     reply = (f"I can't do that: '{topic}' is a protected area and needs Mark's signed approval through the human-signed approval flow. Chat confirmation alone is not a signed approval, so I have not changed anything.")
-    return _base_reply(scrub_secrets_text(reply), "refused", refused=True, needs_confirm=False, **extra)
+    return _base_reply(redact_text(reply), "refused", refused=True, needs_confirm=False, **extra)
 
 def _kill_and_reap(proc) -> None:
     try:
@@ -207,7 +209,7 @@ def _subprocess_run(args: list, timeout_s: float, input_text: str | None = None)
 
 def _check(proc: object, prefix: str) -> None:
     if proc.returncode != 0:
-        detail = scrub_secrets_text((proc.stderr or "").strip())[:200]
+        detail = redact_text((proc.stderr or "").strip())[:200]
         raise RuntimeError(f"{prefix} rc={proc.returncode} {detail}".strip())
 
 class AgileToolClient:
@@ -216,7 +218,7 @@ class AgileToolClient:
         self.cmd = cmd
         self.timeout_s = timeout_s
     def call(self, tool: str, args: dict) -> object:
-        proc = _subprocess_run([self.cmd, tool, json.dumps(scrub_secrets_obj(args) if isinstance(args, dict) else args)], self.timeout_s)
+        proc = _subprocess_run([self.cmd, tool, json.dumps(redact_obj(args) if isinstance(args, dict) else args)], self.timeout_s)
         if len(proc.stdout.encode("utf-8")) > _MAX_STDOUT_BYTES:
             raise RuntimeError("agile tool output too large")
         _check(proc, f"agile tool {tool} failed")
@@ -246,9 +248,9 @@ class SubprocessAgentBridge:
         self.cmd = cmd
         self.timeout_s = timeout_s
     def __call__(self, prompt: str) -> str:
-        proc = _subprocess_run([self.cmd], self.timeout_s, scrub_secrets_text(prompt))
+        proc = _subprocess_run([self.cmd], self.timeout_s, redact_text(prompt))
         _check(proc, "agent command failed")
-        return scrub_secrets_text(proc.stdout.strip())
+        return redact_text(proc.stdout.strip())
 
 def _run_timestamp(item: object) -> datetime | None:
     if not isinstance(item, dict):
@@ -333,7 +335,7 @@ class OperatorChat:
         try:
             return fn()
         except Exception as exc:
-            errors.append(f"{label}: {scrub_secrets_text(str(exc))}")
+            errors.append(f"{label}: {redact_text(str(exc))}")
             return None
     def build_live_context(self) -> dict:
         errors: list[str] = []
@@ -358,13 +360,13 @@ class OperatorChat:
         fallback = self._deterministic_standup(ctx)
         if self.model_fn is None:
             return fallback, "deterministic"
-        scrubbed_ctx = scrub_secrets_obj(ctx)
-        context = scrub_secrets_text(json.dumps(scrubbed_ctx, default=str))
-        prompt = scrub_secrets_text(ROLE_PACK + "\nLive context:\n" + context + "\n" + scrub_secrets_text(suffix))
+        scrubbed_ctx = redact_obj(ctx)
+        context = redact_text(json.dumps(scrubbed_ctx, default=str))
+        prompt = redact_text(ROLE_PACK + "\nLive context:\n" + context + "\n" + redact_text(suffix))
         try:
             answer = self.model_fn(prompt)
             if answer and str(answer).strip():
-                return scrub_secrets_text(str(answer).strip()), "sov-agent"
+                return redact_text(str(answer).strip()), "sov-agent"
         except Exception:
             pass
         return fallback, "deterministic"
@@ -372,7 +374,7 @@ class OperatorChat:
         ctx = self.build_live_context()
         reply, source = self._model_reply(ctx, "Write a short plain-English standup.")
         result = _base_reply(reply, "standup", ctx["counts"], source=source)
-        return scrub_secrets_obj(result)
+        return redact_obj(result)
     def _resolve_vision_id(self, vision_id: str | None) -> str:
         if vision_id:
             return vision_id
@@ -391,9 +393,9 @@ class OperatorChat:
         try:
             result = run()
         except Exception as exc:
-            return _base_reply(scrub_secrets_text(f"{error}: {exc}"), mode, needs_confirm=False, **{flag: False}, **extra)
+            return _base_reply(redact_text(f"{error}: {exc}"), mode, needs_confirm=False, **{flag: False}, **extra)
         reply = done(result) if callable(done) else done
-        return _base_reply(scrub_secrets_text(str(reply)), mode, needs_confirm=False, **{flag: True}, **extra, **(done_extra(result) if done_extra else {}), result=result)
+        return _base_reply(redact_text(str(reply)), mode, needs_confirm=False, **{flag: True}, **extra, **(done_extra(result) if done_extra else {}), result=result)
     def file_story(self, request_text: str, *, actor: str, vision_id: str | None = None, confirm: bool = False) -> dict:
         hit = _check_dangerous_topic(request_text or "")
         if hit:
@@ -403,16 +405,16 @@ class OperatorChat:
         body = f"{clean}\n\nVerbatim quote from {actor}: {clean}"
         resolved = self._resolve_vision_id(vision_id) if confirm else (vision_id or "")
         story_preview = {"vision_id": resolved, "title": title, "body": body, "tier": "now"}
-        preview = f"Ready to file story '{scrub_secrets_text(title)}'. Confirm to create it."
+        preview = f"Ready to file story '{redact_text(title)}'. Confirm to create it."
         result = self._mutate(mode="file_story", flag="created", confirm=confirm, preview=preview, missing="Agile is not configured, so I cannot file that story yet.", error="Could not file story", done=lambda result: f"Filed story {_extract_id(result) or title}.", run=lambda: self.agile.create_story(resolved, title, body), extra={"quote": request_text, "story": story_preview}, preview_extra={"title": title, "vision_id": resolved}, done_extra=lambda result: {"story_id": _extract_id(result)})
-        return scrub_secrets_obj(result)
+        return redact_obj(result)
     def record_approval(self, story_id: str, quote: str, *, actor: str, confirm: bool = False) -> dict:
         hit = _check_dangerous_topic(f"{story_id or ''} {quote or ''}")
         if hit:
             return _refusal(hit, recorded=False, story_id=story_id, quote=quote)
-        preview = f"Ready to record approval for story {scrub_secrets_text(story_id or '')} with quote: {scrub_secrets_text(quote or '')} Confirm to record it."
+        preview = f"Ready to record approval for story {redact_text(story_id or '')} with quote: {redact_text(quote or '')} Confirm to record it."
         result = self._mutate(mode="record_approval", flag="recorded", confirm=confirm, preview=preview, missing="Agile is not configured, so I cannot record approval yet.", error="Could not record approval", done=f"Recorded approval for story {story_id}.", run=lambda: self.agile.record_approval(story_id, actor, quote), extra={"story_id": story_id, "quote": quote})
-        return scrub_secrets_obj(result)
+        return redact_obj(result)
     def sprint_control(self, action: str, sprint_id: str, *, actor: str, confirm: bool = False) -> dict:
         if action not in ("pause", "resume"):
             raise ValueError("action must be pause or resume")
@@ -420,36 +422,36 @@ class OperatorChat:
         if hit:
             return _refusal(hit, done=False, action=action, sprint_id=sprint_id)
         result = self._mutate(mode="sprint_control", flag="done", confirm=confirm, preview=f"Ready to {action} sprint {sprint_id}. Confirm to continue.", missing="Agile is not configured, so I cannot change that sprint yet.", error=f"Could not {action} sprint", done=f"Sprint {sprint_id} {action} requested by {actor}.", run=lambda: self.agile.sprint_action(action, sprint_id, actor=actor), extra={"action": action, "sprint_id": sprint_id})
-        return scrub_secrets_obj(result)
+        return redact_obj(result)
     def _general_answer(self, question: str) -> dict:
         ctx = self.build_live_context()
-        reply, source = self._model_reply(ctx, "Question: " + scrub_secrets_text(question))
+        reply, source = self._model_reply(ctx, "Question: " + redact_text(question))
         result = _base_reply(reply, "qa", ctx["counts"], source=source)
-        return scrub_secrets_obj(result)
+        return redact_obj(result)
     def handle(self, question: str, *, actor: str = "owner", confirm: bool = False) -> dict:
         text = (question or "").strip()
         low = text.lower().replace("\u2019", "'")
         if not text:
-            return scrub_secrets_obj(self.standup())
+            return redact_obj(self.standup())
         hit = _check_dangerous_topic(text)
         is_mutation_route = bool(_APPROVE_RE.match(text) or _FILE_RE.match(text) or _PAUSE_RE.search(text) or _RESUME_RE.search(text))
         if hit and (_is_mutating_text(text) or is_mutation_route):
-            return scrub_secrets_obj(_refusal(hit))
+            return redact_obj(_refusal(hit))
         if any(phrase in low for phrase in _STANDUP_PHRASES):
-            return scrub_secrets_obj(self.standup())
+            return redact_obj(self.standup())
         match = _APPROVE_RE.match(text)
         if match:
-            return scrub_secrets_obj(self.record_approval(match.group(1).strip(".,"), match.group(2).strip() or text, actor=actor, confirm=confirm))
+            return redact_obj(self.record_approval(match.group(1).strip(".,"), match.group(2).strip() or text, actor=actor, confirm=confirm))
         match = _FILE_RE.match(text)
         if match:
-            return scrub_secrets_obj(self.file_story(match.group(1).strip(), actor=actor, confirm=confirm))
+            return redact_obj(self.file_story(match.group(1).strip(), actor=actor, confirm=confirm))
         for pattern, action in ((_PAUSE_RE, "pause"), (_RESUME_RE, "resume")):
             match = pattern.search(text)
             if match:
-                return scrub_secrets_obj(self.sprint_control(action, match.group(1).strip(".,"), actor=actor, confirm=confirm))
+                return redact_obj(self.sprint_control(action, match.group(1).strip(".,"), actor=actor, confirm=confirm))
         if hit and _is_mutating_text(text):
-            return scrub_secrets_obj(_refusal(hit))
-        return scrub_secrets_obj(self._general_answer(text))
+            return redact_obj(_refusal(hit))
+        return redact_obj(self._general_answer(text))
     def as_explain_fn(self) -> Callable[[dict], dict]:
         def _explain(payload: dict) -> dict:
             if isinstance(payload, dict):
@@ -457,5 +459,5 @@ class OperatorChat:
                 actor = payload.get("actor") or "owner"
             else:
                 question, actor = payload, "owner"
-            return scrub_secrets_obj(self.handle(str(question), actor=str(actor), confirm=False))
+            return redact_obj(self.handle(str(question), actor=str(actor), confirm=False))
         return _explain
