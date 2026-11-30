@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import signal
 import tempfile
 import threading
@@ -11,11 +12,11 @@ from pathlib import Path
 
 from sov_client.auth import validate_read_token, validate_secret_str
 from sov_client.events import EventBus
+from sov_client.redaction import sanitize_output
 from sov_client.operator_chat import (
     AgileToolClient,
     OperatorChat,
     SubprocessAgentBridge,
-    scrub_secrets_obj,
 )
 from sov_client.publishing_hub import make_publishing_fn
 from sov_client.server import create_server
@@ -93,12 +94,12 @@ def _make_operator_chat(
 
 
 def _print_result(out: dict, as_json: bool) -> None:
-    scrubbed = scrub_secrets_obj(out)
+    scrubbed = sanitize_output(out)
     safe = scrubbed if isinstance(scrubbed, dict) else {}
     if as_json:
-        print(json.dumps(safe, indent=2, default=str))
+        sys.stdout.write(json.dumps(safe, indent=2, default=str) + "\n")
     else:
-        print(str(safe.get("reply", "")))
+        sys.stdout.write(str(safe.get("reply", "")) + "\n")
 
 
 def _run_chat_repl(chat: OperatorChat, actor: str) -> int:
@@ -113,8 +114,8 @@ def _run_chat_repl(chat: OperatorChat, actor: str) -> int:
             if question:
                 return 0
             continue
-        out = scrub_secrets_obj(chat.handle(question, actor=actor, confirm=False))
-        print(str(out.get("reply", "")))
+        out = sanitize_output(chat.handle(question, actor=actor, confirm=False))
+        sys.stdout.write(str(out.get("reply", "")) + "\n")
         if out.get("needs_confirm"):
             try:
                 answer = input("Confirm? [y/N] ").strip().lower()
@@ -122,8 +123,8 @@ def _run_chat_repl(chat: OperatorChat, actor: str) -> int:
                 print()
                 return 0
             if answer in ("y", "yes"):
-                confirmed = scrub_secrets_obj(chat.handle(question, actor=actor, confirm=True))
-                print(str(confirmed.get("reply", "")))
+                confirmed = sanitize_output(chat.handle(question, actor=actor, confirm=True))
+                sys.stdout.write(str(confirmed.get("reply", "")) + "\n")
 
 
 def _run_chat_command(args: argparse.Namespace) -> int:
