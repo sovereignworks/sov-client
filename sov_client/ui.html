@@ -63,9 +63,9 @@
 </head>
 <body>
 <header>
-  <div class="brand">SOV-CLIENT <span class="tag">LIVE v0.1 · BFF + SSE</span></div>
+  <div class="brand">SOV-CLIENT <span class="tag">Console · Live</span></div>
   <div class="status-bar">
-    <span><i class="dot" id="sse-dot"></i><span id="sse-label">SSE connecting...</span></span>
+    <span><i class="dot" id="sse-dot"></i><span id="sse-label">Connecting...</span></span>
     <span id="pause-pill" class="badge ok">Running</span>
     <button class="btn xs" onclick="refreshAll()">Refresh</button>
   </div>
@@ -98,6 +98,11 @@
 <script>
 const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false };
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function olderLabel(r) {
+  const d = String(r.updated_at || r.created_at || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return "";
+  return d < new Date().toISOString().slice(0, 10) ? ` <span class="badge warn">Older run (${esc(d)})</span>` : "";
+}
 function toast(msg, bad) {
   const t = document.getElementById("toast");
   t.textContent = msg;
@@ -134,7 +139,7 @@ function render() {
   const nav = [
     { id: "floor", label: "Live Factory Floor", badge: `${snap.durable_runs.length} runs`, cls: "ok" },
     { id: "sprints", label: "Scheduled Sprints", badge: `${snap.scheduled_sprints.length}`, cls: "" },
-    { id: "proposals", label: "Tier-2 Review Queue", badge: `${snap.kpis.review_proposals} review`, cls: snap.kpis.review_proposals ? "warn" : "" },
+    { id: "proposals", label: "Draft Review Queue", badge: `${snap.kpis.review_proposals} review`, cls: snap.kpis.review_proposals ? "warn" : "" },
     { id: "publishing", label: "Publishing", badge: S.publishing ? `${(S.publishing.books || []).length} books` : "...", cls: (S.publishing && S.publishing.degraded) ? "warn" : "" },
     { id: "backlog", label: "Live Backlog", badge: S.backlog ? `${(S.backlog.visions || []).length} visions` : "...", cls: "" },
   ];
@@ -146,14 +151,14 @@ function render() {
   let html = "";
   if (S.draftForm) {
     html += `<div class="card review">
-      <div class="row"><strong>Create Tier-2 Draft Story Proposal (Zero Authority)</strong><button class="btn xs" onclick="S.draftForm=false;render()">Close</button></div>
+      <div class="row"><strong>Create Draft Story Proposal (Zero Authority)</strong><button class="btn xs" onclick="S.draftForm=false;render()">Close</button></div>
       <div class="field-grid">
         <div class="field full"><label>Title</label><input id="dp-title" placeholder="e.g. Add deterministic EPUB cover metadata check" /></div>
         <div class="field"><label>Repo</label><input id="dp-repo" value="sovereignworks/sov-pub-kit" /></div>
         <div class="field"><label>Risk Tier</label><select id="dp-risk"><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
-        <div class="field full"><label>Locked Oracles (one per line)</label><textarea id="dp-oracles" rows="3" placeholder="Rejects missing cover alt text&#10;Passes python3 -W error"></textarea></div>
+        <div class="field full"><label>Success Checks (one per line)</label><textarea id="dp-oracles" rows="3" placeholder="Rejects missing cover alt text&#10;Passes python3 -W error"></textarea></div>
       </div>
-      <div class="row" style="margin-top:10px"><span></span><button class="btn primary" onclick="submitProposal()">Create Tier-2 Draft</button></div>
+      <div class="row" style="margin-top:10px"><span></span><button class="btn primary" onclick="submitProposal()">Create Draft</button></div>
     </div>`;
   }
 
@@ -167,27 +172,27 @@ function render() {
       </div>
       <div class="card">
         <div class="row">
-          <strong>Live durable_flow Execution History (Real SQLite Checkpoints)</strong>
+          <strong>Recent Activity &amp; Runs</strong>
           <div style="display:flex;gap:6px">
-            <span class="badge">Read-Only Cockpit · Mutations require HMAC CLI</span>
+            <span class="badge">Read-Only View · Actions require signed approval</span>
           </div>
         </div>
         <table>
           <tr><th>Run ID</th><th>Workflow</th><th>Status</th><th>Steps Completed</th><th>Error</th></tr>
           ${snap.durable_runs.length ? snap.durable_runs.map(r => `
             <tr>
-              <td><code>${esc(r.run_id)}</code></td>
+              <td><code>${esc(r.run_id)}</code>${olderLabel(r)}</td>
               <td>${esc(r.workflow_name)}</td>
               <td><span class="badge ${r.status==='completed'?'ok':r.status==='failed'?'bad':'warn'}">${esc(r.status)}</span></td>
               <td>${(r.steps||[]).map(st => `<span class="badge ${st.status==='completed'?'ok':'warn'}">${esc(st.step_name)}</span>`).join(" ")}</td>
               <td style="color:var(--bad);font-size:12px">${esc((r.error||"").slice(0,140))}</td>
-            </tr>`).join("") : `<tr><td colspan="5" style="color:var(--muted)">No durable_flow runs recorded yet.</td></tr>`}
+            </tr>`).join("") : `<tr><td colspan="5" style="color:var(--muted)">No runs recorded yet.</td></tr>`}
         </table>
       </div>`;
   } else if (S.view === "sprints") {
     html += `<div class="card">
-      <div class="row"><strong>Scheduled Sprints (HMAC-Gated Mutations)</strong><span class="badge">Circuit Breaker: ${p?'PAUSED':'Armed'}</span></div>
-      <p style="font-size:12.5px;color:var(--muted)">Mutations (<code>/api/sprints/schedule</code>, <code>/api/sprints/pause</code>, <code>/api/proposals/&lt;id&gt;/decide</code>) require host-owned HMAC-SHA256 signatures via CLI or signed control client.</p>
+      <div class="row"><strong>Scheduled Sprints</strong><span class="badge">Circuit Breaker: ${p?'PAUSED':'Armed'}</span></div>
+      <p style="font-size:12.5px;color:var(--muted)">Sprints run from Agile once approved and scheduled.</p>
       <table>
         <tr><th>Sprint</th><th>Repo</th><th>Stories</th><th>Status</th><th>Reworks</th><th>Last Error</th></tr>
         ${snap.scheduled_sprints.length ? snap.scheduled_sprints.map(sp => `
@@ -203,9 +208,9 @@ function render() {
     </div>`;
   } else if (S.view === "proposals") {
     html += `<div class="card">
-      <div class="row"><strong>Tier-2 Draft Proposals (Zero Authority Until HMAC Approved)</strong><span class="badge">HMAC-Signed via CLI</span></div>
+      <div class="row"><strong>Pending Decisions</strong><span class="badge">Requires Signed Approval</span></div>
       <table>
-        <tr><th>ID</th><th>Title</th><th>Repo</th><th>Risk</th><th>Status</th><th>Oracles</th></tr>
+        <tr><th>ID</th><th>Title</th><th>Repo</th><th>Risk</th><th>Status</th><th>Checks</th></tr>
         ${snap.draft_proposals.length ? snap.draft_proposals.map(pr => `
           <tr>
             <td><code>${esc(pr.proposal_id)}</code></td>
@@ -234,9 +239,9 @@ function render() {
             <div class="kpi"><div class="lbl">Pages</div><div class="val">${esc(book.page_count)}</div></div>
             <div class="kpi"><div class="lbl">Errors</div><div class="val" style="color:var(--bad)">${esc(book.error_count)}</div></div>
             <div class="kpi"><div class="lbl">Warnings</div><div class="val" style="color:var(--warn)">${esc(book.warn_count)}</div></div>
-            <div class="kpi"><div class="lbl">VLM Backend</div><div class="val" style="font-size:13px">${esc(book.vlm_backend || "")}</div></div>
+            <div class="kpi"><div class="lbl">Visual Check</div><div class="val" style="font-size:13px">${esc(book.vlm_backend || "")}</div></div>
           </div>
-          <p style="font-size:12px;color:var(--muted)">Local VLM queue pages: ${(book.vlm_queue_pages || []).map(pg => esc(pg)).join(", ")}</p>
+          <p style="font-size:12px;color:var(--muted)">Local Visual Check queue pages: ${(book.vlm_queue_pages || []).map(pg => esc(pg)).join(", ")}</p>
           <table>
             <tr><th>Page</th><th>Code</th><th>Severity</th><th>Message</th></tr>
             ${findings.length ? findings.map(f => `<tr>
@@ -270,11 +275,11 @@ async function submitProposal() {
   const repo = document.getElementById("dp-repo").value.trim();
   const risk_tier = document.getElementById("dp-risk").value;
   const oracles = document.getElementById("dp-oracles").value.split("\n").map(s => s.trim()).filter(Boolean);
-  if (!title || !repo || !oracles.length) { toast("Fill title, repo, and at least one oracle", true); return; }
+  if (!title || !repo || !oracles.length) { toast("Fill title, repo, and at least one check", true); return; }
   const r = await fetch("/api/proposals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, repo, risk_tier, oracles }) });
   if (!r.ok) { toast("Draft failed: HTTP " + r.status, true); return; }
   S.draftForm = false; S.view = "proposals";
-  toast("Created Tier-2 Draft Proposal (zero authority until HMAC approved)");
+  toast("Created Draft Proposal (zero authority until Signed Approval)");
   await refreshAll();
 }
 async function askExplain(preset) {
@@ -303,12 +308,12 @@ async function refreshAll() {
 function connectSSE() {
   const dot = document.getElementById("sse-dot"), lbl = document.getElementById("sse-label");
   const es = new EventSource("/events");
-  es.onopen = () => { dot.className = "dot ok"; lbl.textContent = "SSE Live"; };
-  es.onerror = () => { dot.className = "dot warn"; lbl.textContent = "SSE reconnecting..."; };
+  es.onopen = () => { dot.className = "dot ok"; lbl.textContent = "Live updates on"; };
+  es.onerror = () => { dot.className = "dot warn"; lbl.textContent = "Reconnecting..."; };
   const onEvt = () => { refreshAll(); };
   ["factory.snapshot", "proposal.created", "proposal.decided", "sprint.scheduled", "control.pause_changed"].forEach(t => es.addEventListener(t, onEvt));
 }
-addMsg("ai", "Connected to live SOV-CLIENT v0.1 BFF. Factory Floor updates automatically over SSE.");
+addMsg("ai", "Connected. Ask 'how's it going?' for a live standup from Agile and recent runs.");
 refreshAll();
 connectSSE();
 </script>
