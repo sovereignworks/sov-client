@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from sov_client.auth import LOGIN_HTML, ProxyIdentityAuth, ReadAuthenticator, is_same_origin
+from sov_client.api_routes import dispatch_api_post
 from sov_client.events import EventBus, RESYNC_SENTINEL, STOP_SENTINEL, format_sse
 from sov_client.net import HEADERS_TOO_LARGE_HTTP, LOOPBACK_HOSTS, canonical_host_header, capture_raw_headers, resolve_safe_bind, snapshot_event
 from sov_client.store import FactoryStore, HumanAuthority
@@ -377,97 +378,7 @@ def create_server(
             self._dispatch_api_post(path, payload)
 
         def _dispatch_api_post(self, path: str, payload: dict) -> None:
-            m_decide = re.fullmatch(r"/api/proposals/([^/]+)/decide", path)
-            if path == "/api/proposals":
-                if not self._require_hmac("proposal.create", payload):
-                    return
-                oracles = payload.get("oracles")
-                if not isinstance(oracles, list) or not all(isinstance(x, str) for x in oracles):
-                    self._send_json(400, {"error": "oracles must be list of strings"})
-                    return
-                try:
-                    prop = store.create_proposal(
-                        str(payload.get("title", "")),
-                        str(payload.get("repo", "")),
-                        str(payload.get("risk_tier", "")),
-                        oracles,
-                        str(payload.get("summary", "")),
-                    )
-                except ValueError as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
-                bus.publish("proposal.created", prop)
-                self._send_json(201, prop)
-            elif m_decide:
-                pid = m_decide.group(1)
-                decision = str(payload.get("decision", ""))
-                if not self._require_hmac("proposal.decide", {"proposal_id": pid, "decision": decision}):
-                    return
-                try:
-                    result = store.decide_proposal(pid, decision, self.headers.get("X-Sov-Actor", ""))
-                except (RuntimeError, ValueError) as exc:
-                    self._send_json(409, {"error": str(exc)})
-                    return
-                created_sprint = result.get("sprint")
-                bus.publish("proposal.decided", result)
-                if created_sprint is not None:
-                    bus.publish("sprint.scheduled", created_sprint)
-                self._send_json(200, result)
-            elif path == "/api/sprints/schedule":
-                if not self._require_hmac("sprint.schedule", payload):
-                    return
-                sids = payload.get("story_ids")
-                mr = payload.get("max_reworks", 3)
-                if not isinstance(sids, list) or not all(isinstance(x, str) for x in sids) or type(mr) is not int:
-                    self._send_json(400, {"error": "invalid story_ids or max_reworks"})
-                    return
-                try:
-                    sprint = store.schedule_sprint(
-                        str(payload.get("title", "")),
-                        str(payload.get("repo", "")),
-                        sids,
-                        self.headers.get("X-Sov-Actor", ""),
-                        mr,
-                    )
-                except RuntimeError as exc:
-                    self._send_json(409, {"error": str(exc)})
-                    return
-                except ValueError as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
-                bus.publish("sprint.scheduled", sprint)
-                self._send_json(201, sprint)
-            elif path == "/api/sprints/pause":
-                if not self._require_hmac("control.pause", payload):
-                    return
-                if "paused" not in payload:
-                    self._send_json(400, {"error": "missing paused"})
-                    return
-                try:
-                    state = store.set_paused(payload["paused"], str(payload.get("reason", "")), self.headers.get("X-Sov-Actor", ""))
-                except ValueError as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
-                bus.publish("control.pause_changed", state)
-                self._send_json(200, state)
-            elif path == "/api/explain":
-                if explain_fn is not None:
-                    try:
-                        out = explain_fn(payload)
-                        self._send_json(200, out if isinstance(out, dict) else {"explanation": str(out)})
-                    except Exception as exc:
-                        self._send_json(200, {"explanation": f"Explain unavailable: {exc}"})
-                else:
-                    snap = store.snapshot()
-                    k = snap["kpis"]
-                    msg = (
-                        f"Factory status: {'PAUSED' if snap['paused']['paused'] else 'ARMED'}. "
-                        f"Active runs={k['active_runs']}, queued sprints={k['queued_sprints']}, "
-                        f"review proposals={k['review_proposals']}, failed runs={k['failed_runs']}."
-                    )
-                    self._send_json(200, {"explanation": msg, "summary": msg})
-            else:
-                self._send_json(404, {"error": "not found"})
+            dispatch_api_post(self, store, bus, explain_fn, path, payload)
 
     class Server(ThreadingHTTPServer):
         address_family = family

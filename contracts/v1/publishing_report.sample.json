@@ -1,0 +1,11 @@
+{
+  "book_title": "Golden Contract Sample",
+  "error_count": 0,
+  "findings": [],
+  "ok": true,
+  "page_count": 1,
+  "report_sha256": "e921439b614ffe47c8eda90742d1ac6d365c2f9f27651d43c39923aa6c1d3299",
+  "vlm_backend": "local_qwen3_vl_32b",
+  "vlm_queue_pages": [],
+  "warn_count": 0
+}
