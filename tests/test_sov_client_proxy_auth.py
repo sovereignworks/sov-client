@@ -26,7 +26,7 @@ class SovClientProxyIdentityTests(unittest.TestCase):
         self.user_a = "operator" + "@" + "example.invalid"
         self.user_b = "second" + "@" + "example.invalid"
 
-    def _start_proxy_server(self, users: tuple[str, ...] | None = None):
+    def _start_proxy_server(self, users: tuple[str, ...] | None = None, *, allowed_hosts: tuple[str, ...] | None = None):
         srv = create_server(
             "127.0.0.1",
             0,
@@ -34,6 +34,7 @@ class SovClientProxyIdentityTests(unittest.TestCase):
             self.bus,
             self.auth,
             trusted_proxy_users=users or (self.user_a,),
+            allowed_hosts=allowed_hosts,
         )
         port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
@@ -86,6 +87,32 @@ class SovClientProxyIdentityTests(unittest.TestCase):
                 "127.0.0.1", 0, self.store, self.bus, self.auth,
                 trusted_proxy_users=(self.user_a,), trusted_proxy_headers=("X-Evil-Header",),
             )
+
+    def test_trusted_https_proxy_explain_requires_matching_https_origin(self):
+        port = self._start_proxy_server(allowed_hosts=("example.local",))
+        headers = {
+            "Tailscale-User-Login": self.user_a,
+            "X-Forwarded-Proto": "https",
+            "Host": "example.local",
+            "Content-Type": "application/json",
+        }
+        with mock.patch(
+            "sov_client.server.dispatch_api_post",
+            side_effect=lambda handler, *_: handler._send_json(200, {"ok": True}),
+        ) as dispatch:
+            for origin, expected in (
+                ("https://example.local", 200),
+                ("http://example.local", 403),
+                ("https://evil.example", 403),
+            ):
+                with self.subTest(origin=origin):
+                    status, _ = self._req(
+                        port, "POST", "/api/explain", body=b"{}",
+                        headers={**headers, "Origin": origin},
+                    )
+                    self.assertEqual(status, expected)
+            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_args.args[-2:], ("/api/explain", {}))
 
     def test_raw_wire_whitespace_smuggling_conflicts_non_loopback_peer_and_mutations(self):
         # Allow BOTH user_a and user_b to verify conflicting allowlisted headers still fail closed!
