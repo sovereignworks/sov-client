@@ -90,13 +90,13 @@
     </div>
     <div class="input-row">
       <input id="chat-in" placeholder="Ask Explain (read-only)..." onkeydown="if(event.key==='Enter')askExplain()" />
-      <button class="btn primary" onclick="askExplain()">Ask</button>
+      <button class="btn primary" id="ask-btn" onclick="askExplain()">Ask</button>
     </div>
   </div>
 </main>
 <div class="toast" id="toast"></div>
 <script>
-const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false };
+const S = { view: "floor", snap: null, backlog: null, publishing: null, draftForm: false, asking: false };
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function olderLabel(r) {
   const d = String(r.updated_at || r.created_at || "").slice(0, 10);
@@ -119,6 +119,7 @@ function addMsg(who, text) {
   d.textContent = text;
   log.appendChild(d);
   log.scrollTop = log.scrollHeight;
+  return d;
 }
 function setW(w) { document.documentElement.style.setProperty("--chat-w", w); }
 (() => {
@@ -283,14 +284,34 @@ async function submitProposal() {
   await refreshAll();
 }
 async function askExplain(preset) {
+  if (S.asking) return;
   const inp = document.getElementById("chat-in");
+  const btn = document.getElementById("ask-btn");
   const q = (preset || inp.value).trim();
   if (!q) return;
+  S.asking = true;
   inp.value = "";
   addMsg("user", q);
-  const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
-  const d = await r.json();
-  addMsg("ai", d.explanation || JSON.stringify(d));
+  const pending = addMsg("ai", "Thinking...");
+  inp.disabled = true;
+  if (btn) { btn.disabled = true; btn.textContent = "..."; }
+  try {
+    const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+    let d = {};
+    try { d = await r.json(); } catch (_) { d = {}; }
+    if (!r.ok) {
+      pending.textContent = "Ask failed (HTTP " + r.status + "): " + (d.error || r.statusText);
+    } else {
+      pending.textContent = d.explanation || d.reply || JSON.stringify(d);
+    }
+  } catch (err) {
+    pending.textContent = "Ask error: " + (err && err.message ? err.message : String(err));
+  } finally {
+    S.asking = false;
+    inp.disabled = false;
+    if (btn) { btn.disabled = false; btn.textContent = "Ask"; }
+    inp.focus();
+  }
 }
 let refreshGen = 0;
 async function refreshAll() {
