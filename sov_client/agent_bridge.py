@@ -22,10 +22,18 @@ def _ordered_lanes(base, headers, http):
     try:
         data = http("GET", f"{base}/v1/capacity", headers, None)
         clients = (data.get("clients") or {}) if isinstance(data, dict) else {}
+        ranked = []
+        for lane in LANES:
+            client = clients.get(lane[0]) or {}
+            workers = client.get("workers") or 0
+            unheld = client.get("workers_unheld") or 0
+            if workers > 0 and (len(client.get("held_runs") or []) >= workers or unheld <= 0):
+                continue
+            rank = 0 if unheld > (client.get("running_or_queued") or 0) else 1 if unheld else 2
+            ranked.append((rank, lane))
+        return tuple(lane for _, lane in sorted(ranked, key=lambda entry: entry[0]))
     except Exception:
         return LANES
-    key = lambda lane: 0 if (u := (c := clients.get(lane[0]) or {}).get("workers_unheld") or 0) and u > (c.get("running_or_queued") or 0) else 1 if u else 2
-    return tuple(sorted(LANES, key=key))
 
 
 def _answer(data):
