@@ -8,7 +8,8 @@ import subprocess
 import time
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
-from typing import Callable
+from pathlib import Path
+from typing import Callable, Sequence
 from sov_client.redaction import _SCRUBBED, redact_obj, redact_text, scrub_secrets_obj, scrub_secrets_text, scrubbed_subprocess_env
 
 _MAX_STDOUT_BYTES = 2 * 1024 * 1024
@@ -21,6 +22,37 @@ _APPROVE_RE = re.compile(r"^(?:approve|accept)\s+(\S+)[\s:.-]*(.*)$", re.IGNOREC
 _FILE_RE = re.compile(r"^file\s+(?:a\s+)?story[\s:]*(.+)$", re.IGNORECASE | re.DOTALL)
 _PAUSE_RE = re.compile(r"pause\s+sprint\s+(\S+)", re.IGNORECASE)
 _RESUME_RE = re.compile(r"resume\s+sprint\s+(\S+)", re.IGNORECASE)
+_MENTION_RE = re.compile(r"^@([A-Za-z0-9][A-Za-z0-9_-]{0,40})\b[\s,:.-]*(.*)$", re.DOTALL)
+
+def _persona_doc(path: Path, root: Path) -> tuple[dict, str]:
+    path = path.resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file(): return {}, ""
+    with path.open(encoding="utf-8", errors="replace") as stream: text = stream.read(4000)
+    front = re.match(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", text, re.DOTALL)
+    if not front: return {}, text
+    data, current, block = {}, "", ""
+    for key, value, item in re.findall(r"^([A-Za-z_]+):[ \t]*(.*)$|^[ \t]+([^\n]+)$", front[1], re.MULTILINE):
+        if key:
+            current, block = key, value.strip() if value.strip() in (">-", ">", "|", "|-") else ""
+            data[key] = "" if block else value.strip().strip("\"'") if value.strip() else []
+        elif block: data[current] += ((" " if block.startswith(">") else "\n") if data[current] else "") + item.strip()
+        elif isinstance(data.get(current), list) and item.startswith("- "): data[current].append(item[2:].strip().strip("\"'"))
+    return data, text[front.end():]
+
+def _load_persona(hint: str, vault_dir: Path | None, skill_roots: tuple[Path, ...]) -> dict | None:
+    if vault_dir is None or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,40}", hint): return None
+    for owner in sorted((vault_dir / "apps").glob("*/owner.md")):
+        meta, body = _persona_doc(owner, vault_dir)
+        if not meta: continue
+        app, name = str(meta.get("app") or owner.parent.name), str(meta.get("persona_name") or owner.parent.name)
+        if hint.lower() not in (owner.parent.name.lower(), app.lower(), name.lower()): continue
+        skills = [{"name": str(card["name"]), "description": str(card.get("description") or "")} for root in skill_roots for path in sorted(root.rglob("SKILL.md")) if (card := _persona_doc(path, root)[0]).get("name")]
+        brief = "\n".join((_persona_doc(vault_dir / "user" / "profile.md", vault_dir)[1][:900], body[:900], _persona_doc(owner.parent / "ACTIVE-CONTEXT.md", vault_dir)[1][:900], "Skills:\n" + json.dumps(skills)[:1200]))[:4000]
+        return {"app": app, "name": name, "title": str(meta.get("title") or "Product Owner"), "repos": _as_list(meta, "repos"), "skills": skills, "brief": brief}
+    return None
+
+def _persona_extra(persona: dict | None) -> dict:
+    return {"persona": {**{key: persona[key] for key in ("app", "name", "title", "repos")}, "skills": [skill["name"] for skill in persona["skills"]]}} if persona else {}
 
 def _dangerous_hit(text: str) -> str | None:
     return next((topic for topic in DANGEROUS_TOPICS if topic in (text or "").lower()), None)
@@ -36,8 +68,7 @@ def _item_id(item: object) -> str:
     return next((str(item[k]) for k in ("id", "story_id", "vision_id", "sprint_id") if item.get(k)), "") if isinstance(item, dict) else ""
 
 def _extract_id(result: object) -> str:
-    if isinstance(result, str):
-        return result
+    if isinstance(result, str): return result
     return (_item_id(result) or next((value for key in ("story", "created", "result") if (value := _item_id(result.get(key)))), "")) if isinstance(result, dict) else ""
 
 def _base_reply(reply: str, mode: str, counts: dict | None = None, **extra: object) -> dict:
@@ -51,23 +82,17 @@ def _refusal(topic: str, **extra: object) -> dict:
 def _close_streams(proc) -> None:
     for stream in (proc.stdin, proc.stdout, proc.stderr):
         with suppress(Exception):
-            if stream is not None:
-                stream.close()
+            if stream is not None: stream.close()
 
 def _kill_and_reap(proc) -> None:
-    with suppress(Exception):
-        proc.kill()
-    with suppress(Exception):
-        proc.wait(timeout=5)
+    with suppress(Exception): proc.kill()
+    with suppress(Exception): proc.wait(timeout=5)
     _close_streams(proc)
 
 def _subprocess_run(args: list, timeout_s: float, input_text: str | None = None):
     inp = input_text.encode("utf-8") if input_text is not None else b""
     proc = sel = None
-    out, err = bytearray(), bytearray()
-    offset = 0
-    deadline = time.monotonic() + float(timeout_s)
-    returncode = None
+    out, err, offset, deadline, returncode = bytearray(), bytearray(), 0, time.monotonic() + float(timeout_s), None
     try:
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, env=scrubbed_subprocess_env())
         sel = selectors.DefaultSelector()
@@ -77,8 +102,7 @@ def _subprocess_run(args: list, timeout_s: float, input_text: str | None = None)
         if inp:
             os.set_blocking(proc.stdin.fileno(), False)
             sel.register(proc.stdin, selectors.EVENT_WRITE, "in")
-        else:
-            proc.stdin.close()
+        else: proc.stdin.close()
         while sel.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -86,25 +110,17 @@ def _subprocess_run(args: list, timeout_s: float, input_text: str | None = None)
                 raise subprocess.TimeoutExpired(args, timeout_s)
             for key, _mask in sel.select(timeout=min(remaining, 0.1)):
                 if key.data == "in":
-                    try:
-                        offset += os.write(key.fd, inp[offset:offset + 65536])
-                    except BlockingIOError:
-                        continue
-                    except (BrokenPipeError, OSError):
-                        offset = len(inp)
+                    try: offset += os.write(key.fd, inp[offset:offset + 65536])
+                    except BlockingIOError: continue
+                    except (BrokenPipeError, OSError): offset = len(inp)
                     if offset >= len(inp):
-                        with suppress(Exception):
-                            sel.unregister(key.fileobj)
-                        with suppress(Exception):
-                            key.fileobj.close()
+                        with suppress(Exception): sel.unregister(key.fileobj)
+                        with suppress(Exception): key.fileobj.close()
                     continue
-                try:
-                    chunk = os.read(key.fd, 65536)
-                except BlockingIOError:
-                    continue
+                try: chunk = os.read(key.fd, 65536)
+                except BlockingIOError: continue
                 if not chunk:
-                    with suppress(Exception):
-                        sel.unregister(key.fileobj)
+                    with suppress(Exception): sel.unregister(key.fileobj)
                     continue
                 buf = out if key.data == "out" else err
                 buf.extend(chunk)
@@ -115,22 +131,18 @@ def _subprocess_run(args: list, timeout_s: float, input_text: str | None = None)
         if remaining <= 0:
             _kill_and_reap(proc)
             raise subprocess.TimeoutExpired(args, timeout_s)
-        try:
-            returncode = proc.wait(timeout=remaining)
+        try: returncode = proc.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
             _kill_and_reap(proc)
             raise subprocess.TimeoutExpired(args, timeout_s)
     finally:
         if sel is not None:
-            with suppress(Exception):
-                sel.close()
+            with suppress(Exception): sel.close()
         if proc is not None:
             _close_streams(proc)
             with suppress(Exception):
-                if proc.poll() is None:
-                    proc.kill()
-            with suppress(Exception):
-                proc.wait(timeout=5)
+                if proc.poll() is None: proc.kill()
+            with suppress(Exception): proc.wait(timeout=5)
     return subprocess.CompletedProcess(args, returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace"))
 
 def _check(proc: object, prefix: str) -> None:
@@ -144,24 +156,19 @@ class AgileToolClient:
         self.cmd, self.timeout_s = cmd, timeout_s
     def call(self, tool: str, args: dict) -> object:
         proc = _subprocess_run([self.cmd, tool, json.dumps(redact_obj(args) if isinstance(args, dict) else args)], self.timeout_s)
-        if len(proc.stdout.encode("utf-8")) > _MAX_STDOUT_BYTES:
-            raise RuntimeError("agile tool output too large")
+        if len(proc.stdout.encode("utf-8")) > _MAX_STDOUT_BYTES: raise RuntimeError("agile tool output too large")
         _check(proc, f"agile tool {tool} failed")
         return json.loads(proc.stdout) if proc.stdout.strip() else {}
-    def list_visions(self) -> object:
-        return self.call("agile_list_visions", {})
-    def list_sprints(self) -> object:
-        return self.call("agile_list_sprints", {})
-    def list_pending_acceptances(self) -> object:
-        return self.call("agile_list_pending_acceptances", {})
+    def list_visions(self) -> object: return self.call("agile_list_visions", {})
+    def list_sprints(self) -> object: return self.call("agile_list_sprints", {})
+    def list_pending_acceptances(self) -> object: return self.call("agile_list_pending_acceptances", {})
     def create_story(self, vision_id: str, title: str, body: str, tier: str = "now", labels: list | None = None) -> object:
         return self.call("agile_create_story", {"vision_id": vision_id, "title": title, "body": body, "tier": tier, "labels": list(labels or [])})
     def record_approval(self, story_id: str, actor: str, quote: str) -> object:
         return self.call("agile_link_story", {"story_id": story_id, "call_id": f"approval:{actor}", "note": f"APPROVED by {actor} ({datetime.now(timezone.utc).isoformat()}): {quote}"})
     def sprint_action(self, action: str, sprint_id: str, *, actor: str = "owner", reason: str = "") -> object:
         tools = {"pause": "agile_sprint_pause", "resume": "agile_sprint_resume"}
-        if action not in tools:
-            raise ValueError("action must be pause or resume")
+        if action not in tools: raise ValueError("action must be pause or resume")
         return self.call(tools[action], {"name": sprint_id, "by": actor, "reason": reason or f"{action} requested by {actor}"})
 
 class SubprocessAgentBridge:
@@ -174,24 +181,20 @@ class SubprocessAgentBridge:
         return redact_text(proc.stdout.strip())
 
 def _run_timestamp(item: object) -> datetime | None:
-    if not isinstance(item, dict):
-        return None
+    if not isinstance(item, dict): return None
     for key in ("updated_at", "created_at"):
         raw = item.get(key)
         try:
-            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                return datetime.fromtimestamp(float(raw), tz=timezone.utc)
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool): return datetime.fromtimestamp(float(raw), tz=timezone.utc)
             if isinstance(raw, str) and raw.strip():
                 text = raw.strip()
                 parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
                 return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            continue
+        except (OverflowError, OSError, ValueError): continue
     return None
 
 def _split_runs(snapshot: dict) -> tuple[list, list, list]:
-    if not isinstance(snapshot, dict):
-        return [], [], []
+    if not isinstance(snapshot, dict): return [], [], []
     runs = list(_as_list(snapshot, "durable_runs") or _as_list(snapshot, "runs"))
     if not runs:
         recent, older = _as_list(snapshot, "recent_runs"), _as_list(snapshot, "older_runs")
@@ -205,8 +208,7 @@ def _split_runs(snapshot: dict) -> tuple[list, list, list]:
 
 def _publishing_counts(data: object) -> dict:
     if isinstance(data, dict):
-        if isinstance(data.get("counts"), dict):
-            return {str(k): v for k, v in data["counts"].items() if isinstance(v, int)}
+        if isinstance(data.get("counts"), dict): return {str(k): v for k, v in data["counts"].items() if isinstance(v, int)}
         numeric = {str(k): v for k, v in data.items() if isinstance(v, int)}
         return {**numeric, "total": len(data["books"])} if isinstance(data.get("books"), list) else numeric
     return {"total": len(data)} if isinstance(data, list) else {}
@@ -238,12 +240,14 @@ def _sprint_groups(sprints: list) -> tuple[list, list]:
 
 class OperatorChat:
     """Plain-English operator chat over live Agile and run state."""
-    def __init__(self, agile: AgileToolClient | None, store_snapshot_fn: Callable[[], dict] | None, publishing_fn: Callable[[], dict] | None = None, model_fn: Callable[[str], str] | None = None, *, live_targets_fn=None) -> None:
+    def __init__(self, agile: AgileToolClient | None, store_snapshot_fn: Callable[[], dict] | None, publishing_fn: Callable[[], dict] | None = None, model_fn: Callable[[str], str] | None = None, *, live_targets_fn=None, vault_dir: str | Path | None = None, skill_roots: Sequence[str | Path] | str | None = None) -> None:
         self.agile, self.store_snapshot_fn = agile, store_snapshot_fn
         self.publishing_fn, self.model_fn, self.live_targets_fn = publishing_fn, model_fn, live_targets_fn
+        vault_dir = os.environ.get("SOV_VAULT_DIR") if vault_dir is None else vault_dir
+        skill_roots = os.environ.get("SOV_SKILL_ROOTS") if skill_roots is None else skill_roots
+        self.vault_dir, self.skill_roots = Path(vault_dir) if vault_dir else None, tuple(Path(root) for root in (skill_roots.split(os.pathsep) if isinstance(skill_roots, str) else skill_roots or ()) if root)
     def _safe(self, label: str, fn: Callable | None, errors: list) -> object:
-        try:
-            return fn() if fn is not None else None
+        try: return fn() if fn is not None else None
         except Exception as exc:
             errors.append(f"{label}: {redact_text(str(exc))}")
             return None
@@ -279,81 +283,72 @@ class OperatorChat:
             return f"{len(ctx.get('visions') or [])} vision(s): " + ((chr(59) + " ").join(nm(v, 'title', 'name') for v in (ctx.get('visions') or [])[:8]) or "none listed") + "." + live
         names = [nm(s, "name", "id", "sprint_id", "title") for s in (ctx.get("running_sprints") or [])]
         return self._deterministic_standup(ctx) + (f" Running: {', '.join(names)}." if names else "") + live
-    def _model_reply(self, ctx: dict, suffix: str, fallback: str | None = None) -> tuple[str, str]:
+    def _model_reply(self, ctx: dict, suffix: str, fallback: str | None = None, *, persona: dict | None = None) -> tuple[str, str]:
         fallback = fallback if fallback is not None else self._deterministic_standup(ctx)
         if self.model_fn is not None:
             context = redact_text(json.dumps(redact_obj(_prompt_context(redact_obj(ctx))), default=str))
-            prompt = redact_text(ROLE_PACK + "\nLive context:\n" + context[:6000] + "\n" + redact_text(suffix))
+            prompt = redact_text((f"Assume Product Owner persona {persona['name']} ({persona['app']}).\n{persona['brief']}\n" if persona else "") + ROLE_PACK + "\nLive context:\n" + context[:6000] + "\n" + redact_text(suffix))
             with suppress(Exception):
                 answer = self.model_fn(prompt)
-                if answer and str(answer).strip():
-                    return redact_text(str(answer).strip()), "sov-agent"
+                if answer and str(answer).strip(): return redact_text(str(answer).strip()), "sov-agent"
         return fallback, "deterministic"
-    def standup(self) -> dict:
+    def standup(self, *, persona: dict | None = None) -> dict:
         ctx = self.build_live_context()
-        reply, source = self._model_reply(ctx, "Write a short plain-English standup.")
-        return redact_obj(_base_reply(reply + _live_summary(ctx), "standup", ctx["counts"], source=source))
+        reply, source = self._model_reply(ctx, "Write a short plain-English standup.", persona=persona)
+        return redact_obj(_base_reply(reply + _live_summary(ctx), "standup", ctx["counts"], source=source, **_persona_extra(persona)))
     def _resolve_vision_id(self, vision_id: str | None) -> str:
-        if vision_id:
-            return vision_id
+        if vision_id: return vision_id
         if self.agile is not None:
             with suppress(Exception):
                 visions = _as_list(self.agile.list_visions(), "visions")
                 return _item_id(visions[0]) if visions else ""
         return ""
     def _mutate(self, *, mode: str, flag: str, confirm: bool, preview: str, missing: str, error: str, done: object, run: Callable, extra: dict, preview_extra: dict | None = None, done_extra: Callable | None = None) -> dict:
-        if not confirm:
-            return _base_reply(preview, mode, needs_confirm=True, **{flag: False}, **extra, **(preview_extra or {}))
-        if self.agile is None:
-            return _base_reply(missing, mode, needs_confirm=False, **{flag: False}, **extra)
-        try:
-            result = run()
-        except Exception as exc:
-            return _base_reply(redact_text(f"{error}: {exc}"), mode, needs_confirm=False, **{flag: False}, **extra)
+        if not confirm: return _base_reply(preview, mode, needs_confirm=True, **{flag: False}, **extra, **(preview_extra or {}))
+        if self.agile is None: return _base_reply(missing, mode, needs_confirm=False, **{flag: False}, **extra)
+        try: result = run()
+        except Exception as exc: return _base_reply(redact_text(f"{error}: {exc}"), mode, needs_confirm=False, **{flag: False}, **extra)
         return _base_reply(redact_text(str(done(result) if callable(done) else done)), mode, needs_confirm=False, **{flag: True}, **extra, **(done_extra(result) if done_extra else {}), result=result)
-    def file_story(self, request_text: str, *, actor: str, vision_id: str | None = None, confirm: bool = False) -> dict:
-        if hit := _check_dangerous_topic(request_text or ""):
-            return _refusal(hit, created=False, quote=request_text)
+    def file_story(self, request_text: str, *, actor: str, vision_id: str | None = None, confirm: bool = False, persona: dict | None = None) -> dict:
+        if hit := _check_dangerous_topic(request_text or ""): return _refusal(hit, created=False, quote=request_text, **_persona_extra(persona))
         clean = (request_text or "").strip()
         title = clean.splitlines()[0][:120] if clean else "Untitled story"
-        body = f"{clean}\n\nVerbatim quote from {actor}: {clean}"
+        body = f"{clean}\n\nVerbatim quote from {actor}: {clean}" + (f"\n\nProduct Owner: {persona['name']} ({persona['app']})\nRepos: {', '.join(persona['repos'])}\nActive skills: {', '.join(s['name'] for s in persona['skills'])}" if persona else "")
+        labels = {"labels": [f"app:{persona['app']}", f"po:{persona['name'].lower()}"]} if persona else {}
         resolved = self._resolve_vision_id(vision_id) if confirm else (vision_id or "")
-        return redact_obj(self._mutate(mode="file_story", flag="created", confirm=confirm, preview=f"Ready to file story '{redact_text(title)}'. Confirm to create it.", missing="Agile is not configured, so I cannot file that story yet.", error="Could not file story", done=lambda result: f"Filed story {_extract_id(result) or title}.", run=lambda: self.agile.create_story(resolved, title, body), extra={"quote": request_text, "story": {"vision_id": resolved, "title": title, "body": body, "tier": "now"}}, preview_extra={"title": title, "vision_id": resolved}, done_extra=lambda result: {"story_id": _extract_id(result)}))
+        preview = (f"{persona['name']} ({persona['app']} PO) is ready" if persona else "Ready") + f" to file story '{redact_text(title)}'. Confirm to create it."
+        return redact_obj(self._mutate(mode="file_story", flag="created", confirm=confirm, preview=preview, missing="Agile is not configured, so I cannot file that story yet.", error="Could not file story", done=lambda result: f"Filed story {_extract_id(result) or title}.", run=lambda: self.agile.create_story(resolved, title, body, **labels), extra={"quote": request_text, "story": {"vision_id": resolved, "title": title, "body": body, "tier": "now", **labels}, **_persona_extra(persona)}, preview_extra={"title": title, "vision_id": resolved}, done_extra=lambda result: {"story_id": _extract_id(result)}))
     def record_approval(self, story_id: str, quote: str, *, actor: str, confirm: bool = False) -> dict:
-        if hit := _check_dangerous_topic(f"{story_id or ''} {quote or ''}"):
-            return _refusal(hit, recorded=False, story_id=story_id, quote=quote)
+        if hit := _check_dangerous_topic(f"{story_id or ''} {quote or ''}"): return _refusal(hit, recorded=False, story_id=story_id, quote=quote)
         return redact_obj(self._mutate(mode="record_approval", flag="recorded", confirm=confirm, preview=f"Ready to record approval for story {redact_text(story_id or '')} with quote: {redact_text(quote or '')} Confirm to record it.", missing="Agile is not configured, so I cannot record approval yet.", error="Could not record approval", done=f"Recorded approval for story {story_id}.", run=lambda: self.agile.record_approval(story_id, actor, quote), extra={"story_id": story_id, "quote": quote}))
     def sprint_control(self, action: str, sprint_id: str, *, actor: str, confirm: bool = False) -> dict:
-        if action not in ("pause", "resume"):
-            raise ValueError("action must be pause or resume")
-        if hit := _check_dangerous_topic(f"{action} {sprint_id or ''} {actor or ''}"):
-            return _refusal(hit, done=False, action=action, sprint_id=sprint_id)
+        if action not in ("pause", "resume"): raise ValueError("action must be pause or resume")
+        if hit := _check_dangerous_topic(f"{action} {sprint_id or ''} {actor or ''}"): return _refusal(hit, done=False, action=action, sprint_id=sprint_id)
         return redact_obj(self._mutate(mode="sprint_control", flag="done", confirm=confirm, preview=f"Ready to {action} sprint {sprint_id}. Confirm to continue.", missing="Agile is not configured, so I cannot change that sprint yet.", error=f"Could not {action} sprint", done=f"Sprint {sprint_id} {action} requested by {actor}.", run=lambda: self.agile.sprint_action(action, sprint_id, actor=actor), extra={"action": action, "sprint_id": sprint_id}))
-    def _general_answer(self, question: str) -> dict:
+    def _general_answer(self, question: str, *, persona: dict | None = None) -> dict:
         ctx = self.build_live_context()
-        reply, source = self._model_reply(ctx, "Question: " + redact_text(question), fallback=self._deterministic_answer(ctx, question))
-        return redact_obj(_base_reply(reply, "qa", ctx["counts"], source=source))
-    def handle(self, question: str, *, actor: str = "owner", confirm: bool = False) -> dict:
+        reply, source = self._model_reply(ctx, "Question: " + redact_text(question), fallback=self._deterministic_answer(ctx, question), persona=persona)
+        return redact_obj(_base_reply(reply, "qa", ctx["counts"], source=source, **_persona_extra(persona)))
+    def handle(self, question: str, *, actor: str = "owner", confirm: bool = False, app: str | None = None) -> dict:
         text = (question or "").strip()
+        mention = _MENTION_RE.match(text)
+        persona = _load_persona(mention[1], self.vault_dir, self.skill_roots) if mention else None
+        if persona: text = mention[2].strip()
+        elif app: persona = _load_persona(app, self.vault_dir, self.skill_roots)
         low = text.lower().replace("\u2019", "'")
         hit = _check_dangerous_topic(text)
         approval, story = _APPROVE_RE.match(text), _FILE_RE.match(text)
         pause, resume = _PAUSE_RE.search(text), _RESUME_RE.search(text)
-        if hit and (_is_mutating_text(text) or approval or story or pause or resume):
-            return redact_obj(_refusal(hit))
-        if not text or any(phrase in low for phrase in _STANDUP_PHRASES):
-            return redact_obj(self.standup())
-        if approval:
-            return redact_obj(self.record_approval(approval.group(1).strip(".,"), approval.group(2).strip() or text, actor=actor, confirm=confirm))
-        if story:
-            return redact_obj(self.file_story(story.group(1).strip(), actor=actor, confirm=confirm))
+        if hit and (_is_mutating_text(text) or approval or story or pause or resume): return redact_obj(_refusal(hit, **_persona_extra(persona)))
+        if not text or any(phrase in low for phrase in _STANDUP_PHRASES): return redact_obj(self.standup(**({"persona": persona} if persona else {})))
+        if approval: return redact_obj({**self.record_approval(approval.group(1).strip(".,"), approval.group(2).strip() or text, actor=actor, confirm=confirm), **_persona_extra(persona)})
+        if story: return redact_obj(self.file_story(story.group(1).strip(), actor=actor, confirm=confirm, persona=persona))
         for match, action in ((pause, "pause"), (resume, "resume")):
-            if match:
-                return redact_obj(self.sprint_control(action, match.group(1).strip(".,"), actor=actor, confirm=confirm))
-        return redact_obj(self._general_answer(text))
+            if match: return redact_obj({**self.sprint_control(action, match.group(1).strip(".,"), actor=actor, confirm=confirm), **_persona_extra(persona)})
+        return redact_obj(self._general_answer(text, persona=persona))
     def as_explain_fn(self) -> Callable[[dict], dict]:
         def _explain(payload: dict) -> dict:
             question = (payload.get("question") or payload.get("message") or payload.get("prompt") or "") if isinstance(payload, dict) else payload
             actor = (payload.get("actor") or "owner") if isinstance(payload, dict) else "owner"
-            return redact_obj(self.handle(str(question), actor=str(actor), confirm=False))
+            return redact_obj(self.handle(str(question), actor=str(actor), confirm=False, app=(payload.get("app") or payload.get("persona")) if isinstance(payload, dict) else None))
         return _explain
