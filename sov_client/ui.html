@@ -58,6 +58,7 @@
   .msg.user { background: #1e3354; align-self: flex-end; max-width: 92%; }
   .input-row { display: flex; gap: 6px; }
   .input-row input { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px; font-size: 13px; }
+  .input-row select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px; font-size: 13px; }
   .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #164e3b; color: var(--ok); border: 1px solid #257a5c; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; display: none; z-index: 99; }
 </style>
 </head>
@@ -88,6 +89,10 @@
       <button class="btn xs" onclick="askExplain('Summarize live factory floor status and any failures')">Explain Live Status</button>
       <button class="btn xs" onclick="logout()">Sign Out</button>
     </div>
+    <select id="po-select" aria-label="Product Owner" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px;font-size:13px;width:100%">
+      <option value="">SovWorks (Factory)</option>
+      <option value="publishing">Sage (Publishing PO)</option>
+    </select>
     <div class="input-row">
       <input id="chat-in" placeholder="Ask Explain (read-only)..." onkeydown="if(event.key==='Enter')askExplain()" />
       <button class="btn primary" id="ask-btn" onclick="askExplain()">Ask</button>
@@ -129,14 +134,12 @@ function setW(w) { document.documentElement.style.setProperty("--chat-w", w); }
   window.addEventListener("mousemove", e => { if (drag) setW(Math.min(window.innerWidth * 0.8, Math.max(290, window.innerWidth - e.clientX)) + "px"); });
   window.addEventListener("mouseup", () => { drag = false; r.classList.remove("dragging"); document.body.style.userSelect = ""; });
 })();
-
 function render() {
   const snap = S.snap || { paused: { paused: false }, durable_runs: [], scheduled_sprints: [], draft_proposals: [], kpis: { active_runs: 0, queued_sprints: 0, review_proposals: 0, failed_runs: 0 } };
   const p = snap.paused && snap.paused.paused;
   const pp = document.getElementById("pause-pill");
   pp.textContent = p ? "PAUSED" : "Armed";
   pp.className = "badge " + (p ? "warn" : "ok");
-
   const nav = [
     { id: "floor", label: "Live Factory Floor", badge: `${snap.durable_runs.length} runs`, cls: "ok" },
     { id: "sprints", label: "Scheduled Sprints", badge: `${snap.scheduled_sprints.length}`, cls: "" },
@@ -148,7 +151,6 @@ function render() {
     <div class="nav-item ${S.view===n.id?'active':''}" onclick="S.view='${n.id}';render()">
       <span>${esc(n.label)}</span><span class="badge ${n.cls}">${esc(n.badge)}</span>
     </div>`).join("");
-
   let html = "";
   if (S.draftForm) {
     html += `<div class="card review">
@@ -162,7 +164,6 @@ function render() {
       <div class="row" style="margin-top:10px"><span></span><button class="btn primary" onclick="submitProposal()">Create Draft</button></div>
     </div>`;
   }
-
   if (S.view === "floor") {
     html += `
       <div class="kpi-row">
@@ -172,12 +173,7 @@ function render() {
         <div class="kpi"><div class="lbl">Failed Runs</div><div class="val" style="color:${snap.kpis.failed_runs?'var(--bad)':'var(--ok)'}">${esc(snap.kpis.failed_runs)}</div></div>
       </div>
       <div class="card">
-        <div class="row">
-          <strong>Recent Activity &amp; Runs</strong>
-          <div style="display:flex;gap:6px">
-            <span class="badge">Read-Only View · Actions require signed approval</span>
-          </div>
-        </div>
+        <div class="row"><strong>Recent Activity &amp; Runs</strong><div style="display:flex;gap:6px"><span class="badge">Read-Only View · Actions require signed approval</span></div></div>
         <table>
           <tr><th>Run ID</th><th>Workflow</th><th>Status</th><th>Steps Completed</th><th>Error</th></tr>
           ${snap.durable_runs.length ? snap.durable_runs.map(r => `
@@ -191,81 +187,19 @@ function render() {
         </table>
       </div>`;
   } else if (S.view === "sprints") {
-    html += `<div class="card">
-      <div class="row"><strong>Scheduled Sprints</strong><span class="badge">Circuit Breaker: ${p?'PAUSED':'Armed'}</span></div>
-      <p style="font-size:12.5px;color:var(--muted)">Sprints run from Agile once approved and scheduled.</p>
-      <table>
-        <tr><th>Sprint</th><th>Repo</th><th>Stories</th><th>Status</th><th>Reworks</th><th>Last Error</th></tr>
-        ${snap.scheduled_sprints.length ? snap.scheduled_sprints.map(sp => `
-          <tr>
-            <td><strong>${esc(sp.title)}</strong></td>
-            <td><code>${esc(sp.repo)}</code></td>
-            <td><code>${esc((sp.story_ids||[]).join(", "))}</code></td>
-            <td><span class="badge ${sp.status==='completed'?'ok':sp.status==='halted'?'bad':'warn'}">${esc(sp.status)}</span></td>
-            <td>${esc(sp.rework_count)} / ${esc(sp.max_reworks)}</td>
-            <td style="color:var(--bad);font-size:12px">${esc(sp.last_error||"")}</td>
-          </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No scheduled sprints yet.</td></tr>`}
-      </table>
-    </div>`;
+    html += `<div class="card"><div class="row"><strong>Scheduled Sprints</strong><span class="badge">Circuit Breaker: ${p?'PAUSED':'Armed'}</span></div><p style="font-size:12.5px;color:var(--muted)">Sprints run from Agile once approved and scheduled.</p><table><tr><th>Sprint</th><th>Repo</th><th>Stories</th><th>Status</th><th>Reworks</th><th>Last Error</th></tr>${snap.scheduled_sprints.length ? snap.scheduled_sprints.map(sp => `<tr><td><strong>${esc(sp.title)}</strong></td><td><code>${esc(sp.repo)}</code></td><td><code>${esc((sp.story_ids||[]).join(", "))}</code></td><td><span class="badge ${sp.status==='completed'?'ok':sp.status==='halted'?'bad':'warn'}">${esc(sp.status)}</span></td><td>${esc(sp.rework_count)} / ${esc(sp.max_reworks)}</td><td style="color:var(--bad);font-size:12px">${esc(sp.last_error||"")}</td></tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No scheduled sprints yet.</td></tr>`}</table></div>`;
   } else if (S.view === "proposals") {
     html += `<div class="row" style="margin-bottom:12px"><strong>Pending Decisions</strong><button class="btn primary" onclick="openDraftModal()">+ New Proposal</button></div>`;
-    html += snap.draft_proposals.length ? snap.draft_proposals.map(pr => `
-      <div class="card ${pr.status==='review'?'review':''}">
-        <div class="row"><strong>${esc(pr.title)}</strong><span class="badge ${pr.status==='approved'?'ok':pr.status==='rejected'?'bad':'warn'}">${esc(pr.status)}</span></div>
-        ${pr.summary ? `<p style="font-size:13px">${esc(pr.summary)}</p>` : ""}
-        <p style="font-size:12.5px;color:var(--muted)">Repo: <code>${esc(pr.repo)}</code></p>
-        <p><span class="badge ${pr.risk_tier==='low'?'ok':pr.risk_tier==='high'?'bad':'warn'}">${esc(pr.risk_tier==='low'?'Low risk':pr.risk_tier==='high'?'High risk':'Medium risk')}</span></p>
-        <h3>Success Checks</h3>
-        <ul style="margin:6px 0;font-size:13px">${(pr.oracles||[]).map(o => `<li>${esc(o)}</li>`).join("")}</ul>
-        <p style="font-size:12px;color:var(--muted)">Version Hash: <code>sha256:${esc((pr.content_hash||"").slice(0,12))}</code></p>
-        ${pr.status==='review' ? `<div class="row" style="margin-top:10px"><span></span><span style="display:flex;gap:6px"><button class="btn ok" onclick="decideApproval('${esc(pr.proposal_id)}','approve','${esc(pr.content_hash||"")}')">Approve</button><button class="btn danger" onclick="decideApproval('${esc(pr.proposal_id)}','reject','${esc(pr.content_hash||"")}')">Reject</button></span></div>` : ""}
-      </div>`).join("") : `<div class="card" style="color:var(--muted)">No draft proposals yet.</div>`;
+    html += snap.draft_proposals.length ? snap.draft_proposals.map(pr => `<div class="card ${pr.status==='review'?'review':''}"><div class="row"><strong>${esc(pr.title)}</strong><span class="badge ${pr.status==='approved'?'ok':pr.status==='rejected'?'bad':'warn'}">${esc(pr.status)}</span></div>${pr.summary ? `<p style="font-size:13px">${esc(pr.summary)}</p>` : ""}<p style="font-size:12.5px;color:var(--muted)">Repo: <code>${esc(pr.repo)}</code></p><p><span class="badge ${pr.risk_tier==='low'?'ok':pr.risk_tier==='high'?'bad':'warn'}">${esc(pr.risk_tier==='low'?'Low risk':pr.risk_tier==='high'?'High risk':'Medium risk')}</span></p><h3>Success Checks</h3><ul style="margin:6px 0;font-size:13px">${(pr.oracles||[]).map(o => `<li>${esc(o)}</li>`).join("")}</ul><p style="font-size:12px;color:var(--muted)">Version Hash: <code>sha256:${esc((pr.content_hash||"").slice(0,12))}</code></p>${pr.status==='review' ? `<div class="row" style="margin-top:10px"><span></span><span style="display:flex;gap:6px"><button class="btn ok" onclick="decideApproval('${esc(pr.proposal_id)}','approve','${esc(pr.content_hash||"")}')">Approve</button><button class="btn danger" onclick="decideApproval('${esc(pr.proposal_id)}','reject','${esc(pr.content_hash||"")}')">Reject</button></span></div>` : ""}</div>`).join("") : `<div class="card" style="color:var(--muted)">No draft proposals yet.</div>`;
   } else if (S.view === "publishing") {
     const pub = S.publishing || { books: [], rejected: [], degraded: false };
-    html += `<div class="card">
-      <div class="row"><strong>Publishing Hub · Page Checker (Read-Only)</strong>
-        <span class="badge ${pub.degraded ? "bad" : "ok"}">${pub.degraded ? "Degraded" : "Verified Reports"}</span></div>
-      ${pub.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(pub.error)}</p>` : ""}
-      ${(pub.rejected || []).length ? `<p style="font-size:12px;color:var(--muted)">${esc((pub.rejected || []).length)} rejected report file(s).</p>` : ""}
-      ${(pub.books || []).length ? (pub.books || []).map(book => {
-        const findings = Array.isArray(book.findings) ? book.findings : [];
-        const st = book.ok ? "PASS" : "BLOCKED";
-        const cls = book.ok ? "ok" : "bad";
-        return `<div class="card" style="margin-top:10px">
-          <div class="row"><strong>${esc(book.book_title)}</strong><span class="badge ${cls}">${esc(st)}</span></div>
-          <div class="kpi-row" style="margin-top:8px">
-            <div class="kpi"><div class="lbl">Pages</div><div class="val">${esc(book.page_count)}</div></div>
-            <div class="kpi"><div class="lbl">Errors</div><div class="val" style="color:var(--bad)">${esc(book.error_count)}</div></div>
-            <div class="kpi"><div class="lbl">Warnings</div><div class="val" style="color:var(--warn)">${esc(book.warn_count)}</div></div>
-            <div class="kpi"><div class="lbl">Visual Check</div><div class="val" style="font-size:13px">${esc(book.vlm_backend || "")}</div></div>
-          </div>
-          <p style="font-size:12px;color:var(--muted)">Local Visual Check queue pages: ${(book.vlm_queue_pages || []).map(pg => esc(pg)).join(", ")}</p>
-          <table>
-            <tr><th>Page</th><th>Code</th><th>Severity</th><th>Message</th></tr>
-            ${findings.length ? findings.map(f => `<tr>
-              <td>${esc(f.page_num)}</td><td><code>${esc(f.code)}</code></td>
-              <td><span class="badge">${esc(f.severity)}</span></td>
-              <td>${esc(f.message)}</td>
-            </tr>`).join("") : `<tr><td colspan="4" style="color:var(--muted)">No findings recorded.</td></tr>`}
-          </table>
-        </div>`;
-      }).join("") : `<p style="color:var(--muted)">No verified publishing reports yet.</p>`}
-    </div>`;
+    html += `<div class="card"><div class="row"><strong>Publishing Hub · Page Checker (Read-Only)</strong><span class="badge ${pub.degraded ? "bad" : "ok"}">${pub.degraded ? "Degraded" : "Verified Reports"}</span></div>${pub.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(pub.error)}</p>` : ""}${(pub.rejected || []).length ? `<p style="font-size:12px;color:var(--muted)">${esc((pub.rejected || []).length)} rejected report file(s).</p>` : ""}${(pub.books || []).length ? (pub.books || []).map(book => { const findings = Array.isArray(book.findings) ? book.findings : []; const st = book.ok ? "PASS" : "BLOCKED"; const cls = book.ok ? "ok" : "bad"; return `<div class="card" style="margin-top:10px"><div class="row"><strong>${esc(book.book_title)}</strong><span class="badge ${cls}">${esc(st)}</span></div><div class="kpi-row" style="margin-top:8px"><div class="kpi"><div class="lbl">Pages</div><div class="val">${esc(book.page_count)}</div></div><div class="kpi"><div class="lbl">Errors</div><div class="val" style="color:var(--bad)">${esc(book.error_count)}</div></div><div class="kpi"><div class="lbl">Warnings</div><div class="val" style="color:var(--warn)">${esc(book.warn_count)}</div></div><div class="kpi"><div class="lbl">Visual Check</div><div class="val" style="font-size:13px">${esc(book.vlm_backend || "")}</div></div></div><p style="font-size:12px;color:var(--muted)">Local Visual Check queue pages: ${(book.vlm_queue_pages || []).map(pg => esc(pg)).join(", ")}</p><table><tr><th>Page</th><th>Code</th><th>Severity</th><th>Message</th></tr>${findings.length ? findings.map(f => `<tr><td>${esc(f.page_num)}</td><td><code>${esc(f.code)}</code></td><td><span class="badge">${esc(f.severity)}</span></td><td>${esc(f.message)}</td></tr>`).join("") : `<tr><td colspan="4" style="color:var(--muted)">No findings recorded.</td></tr>`}</table></div>`; }).join("") : `<p style="color:var(--muted)">No verified publishing reports yet.</p>`}</div>`;
   } else if (S.view === "backlog") {
     const b = S.backlog || { visions: [], degraded: false };
-    html += `<div class="card">
-      <div class="row"><strong>Live Read-Only Backlog</strong><span class="badge ${b.degraded?'bad':'ok'}">${b.degraded?'Degraded':'Connected'}</span></div>
-      ${b.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(b.error)}</p>` : ""}
-      <table>
-        <tr><th>ID</th><th>Vision</th><th>Status</th><th>Summary</th></tr>
-        ${(b.visions||[]).map(v => `
-          <tr><td><code>${esc((v.vision_id||v.id||"").slice(0,12))}</code></td><td><strong>${esc(v.title||v.name||"")}</strong></td><td><span class="badge">${esc(v.status||"active")}</span></td><td style="font-size:12.5px;color:var(--muted)">${esc((v.summary||v.description||"").slice(0,180))}</td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--muted)">Loading visions...</td></tr>`}
-      </table>
-    </div>`;
+    html += `<div class="card"><div class="row"><strong>Live Read-Only Backlog</strong><span class="badge ${b.degraded?'bad':'ok'}">${b.degraded?'Degraded':'Connected'}</span></div>${b.error ? `<p style="color:var(--bad);font-size:12.5px">${esc(b.error)}</p>` : ""}<table><tr><th>ID</th><th>Vision</th><th>Status</th><th>Summary</th></tr>${(b.visions||[]).map(v => `<tr><td><code>${esc((v.vision_id||v.id||"").slice(0,12))}</code></td><td><strong>${esc(v.title||v.name||"")}</strong></td><td><span class="badge">${esc(v.status||"active")}</span></td><td style="font-size:12.5px;color:var(--muted)">${esc((v.summary||v.description||"").slice(0,180))}</td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--muted)">Loading visions...</td></tr>`}</table></div>`;
   }
   document.getElementById("workspace").innerHTML = html;
 }
-
 function openDraftModal() { S.draftForm = true; render(); }
 async function logout() { await fetch("/logout", { method: "POST" }); location.href = "/login"; }
 async function submitProposal() {
@@ -276,31 +210,19 @@ async function submitProposal() {
   if (!title || !repo || !oracles.length) { toast("Fill title, repo, and at least one check", true); return; }
   try {
     const r = await fetch("/api/approvals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, repo, risk_tier, oracles }) });
-    let d = {};
-    try { d = await r.json(); } catch (_) { d = {}; }
+    let d = {}; try { d = await r.json(); } catch (_) { d = {}; }
     if (!r.ok) { toast("Draft failed: " + (d.error || ("HTTP " + r.status)), true); return; }
-    S.draftForm = false; S.view = "proposals";
-    toast("Created Draft Proposal");
-    await refreshAll();
-  } catch (err) {
-    toast("Draft error: " + (err && err.message ? err.message : String(err)), true);
-  }
+    S.draftForm = false; S.view = "proposals"; toast("Created Draft Proposal"); await refreshAll();
+  } catch (err) { toast("Draft error: " + (err && err.message ? err.message : String(err)), true); }
 }
 async function decideApproval(proposal_id, decision, content_hash) {
-  if (S.deciding) return;
-  S.deciding = true;
+  if (S.deciding) return; S.deciding = true;
   try {
     const r = await fetch("/api/approvals/" + encodeURIComponent(proposal_id) + "/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, content_hash }) });
-    let d = {};
-    try { d = await r.json(); } catch (_) { d = {}; }
+    let d = {}; try { d = await r.json(); } catch (_) { d = {}; }
     if (!r.ok) { toast("Decision failed: " + (d.error || ("HTTP " + r.status)), true); return; }
-    toast(decision === "approve" ? "Approved" : "Rejected");
-    await refreshAll();
-  } catch (err) {
-    toast("Decision error: " + (err && err.message ? err.message : String(err)), true);
-  } finally {
-    S.deciding = false;
-  }
+    toast(decision === "approve" ? "Approved" : "Rejected"); await refreshAll();
+  } catch (err) { toast("Decision error: " + (err && err.message ? err.message : String(err)), true); } finally { S.deciding = false; }
 }
 async function askExplain(preset) {
   if (S.asking) return;
@@ -308,26 +230,28 @@ async function askExplain(preset) {
   const btn = document.getElementById("ask-btn");
   const q = (preset || inp.value).trim();
   if (!q) return;
-  S.asking = true;
-  inp.value = "";
-  addMsg("user", q);
+  S.asking = true; inp.value = ""; addMsg("user", q);
   const pending = addMsg("ai", "Thinking...");
   inp.disabled = true;
   if (btn) { btn.disabled = true; btn.textContent = "..."; }
   try {
-    const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
-    let d = {};
-    try { d = await r.json(); } catch (_) { d = {}; }
+    const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q, app: document.getElementById("po-select")?.value || "" }) });
+    let d = {}; try { d = await r.json(); } catch (_) { d = {}; }
     if (!r.ok) {
       pending.textContent = "Ask failed (HTTP " + r.status + "): " + (d.error || r.statusText);
     } else {
-      pending.textContent = d.explanation || d.reply || JSON.stringify(d);
+      const reply = d.explanation || d.reply || JSON.stringify(d);
+      let badge = "";
+      if (d.persona) {
+        const persona = d.persona;
+        badge = typeof persona === "string" ? "[" + persona + "]" : "[" + (persona.name || persona.label || "Sage") + " · " + (persona.skill || persona.focus || persona.id || "print-book-design") + "]";
+      }
+      pending.textContent = badge ? badge + "\n" + reply : reply;
     }
   } catch (err) {
     pending.textContent = "Ask error: " + (err && err.message ? err.message : String(err));
   } finally {
-    S.asking = false;
-    inp.disabled = false;
+    S.asking = false; inp.disabled = false;
     if (btn) { btn.disabled = false; btn.textContent = "Ask"; }
     inp.focus();
   }
@@ -336,11 +260,7 @@ let refreshGen = 0;
 async function refreshAll() {
   const gen = ++refreshGen;
   try {
-    const [s, b, pub] = await Promise.all([
-      fetch("/api/snapshot").then(r => r.json()),
-      fetch("/api/backlog").then(r => r.json()),
-      fetch("/api/publishing").then(r => r.json()),
-    ]);
+    const [s, b, pub] = await Promise.all([fetch("/api/snapshot").then(r => r.json()), fetch("/api/backlog").then(r => r.json()), fetch("/api/publishing").then(r => r.json())]);
     if (gen !== refreshGen) return;
     S.snap = s; S.backlog = b; S.publishing = pub; render();
   } catch (e) { if (gen === refreshGen) toast("Refresh error: " + e.message, true); }
