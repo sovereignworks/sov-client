@@ -11,6 +11,8 @@ from unittest import mock
 
 from sov_client import agent_bridge
 from sov_client.events import EventBus
+from sov_client.operator_chat import OperatorChat
+from sov_client.publishing_hub import fetch_live_targets, make_live_targets_fn, parse_live_targets
 from sov_client.server import create_server
 from sov_client.store import FactoryStore, HumanAuthority
 
@@ -51,6 +53,27 @@ class HealthBridgeApprovalsTests(unittest.TestCase):
         srv = _start(git_sha)
         self.servers.append(srv)
         return srv
+
+    def test_live_targets_fetch_and_standup(self):
+        raw = " uat = https://uat.example/// , prod=https://prod.example/, bad.name=https://uat.example, =https://prod.example, bad=ftp://uat.example, missing "
+        targets = {"uat": "https://uat.example", "prod": "https://prod.example"}
+        self.assertEqual(parse_live_targets(raw), targets)
+        self.assertEqual(parse_live_targets(None), {})
+        self.assertEqual(parse_live_targets("dev_1-x=http://uat.example/"), {"dev_1-x": "http://uat.example"})
+        self.assertIsNone(make_live_targets_fn("invalid"))
+        responses = {"https://uat.example/health": {"ok": True, "git_sha": "01154301abcdef"}, "https://uat.example/api/reports": {"books": [{"error_count": "2"}, {"error_count": None}]}}
+        http = mock.Mock(side_effect=lambda url: responses[url])
+        expected = {"uat": {"ok": True, "git_sha": "01154301abcd", "books": 2, "errors": 2}, "prod": {"ok": False, "error": "unreachable"}}
+        self.assertEqual(fetch_live_targets(targets, http_fn=http), expected)
+        self.assertEqual(http.call_args_list, [mock.call("https://uat.example/health"), mock.call("https://uat.example/api/reports"), mock.call("https://prod.example/health")])
+        chat = OperatorChat(None, lambda: {}, live_targets_fn=make_live_targets_fn(raw, http_fn=http))
+        summary = "Live apps: uat=OK(01154301abcd, 2 books, 2 err), prod=DOWN."
+        self.assertIn(summary, chat.standup()["reply"].splitlines())
+        self.assertIn(summary, chat.handle("live deployment health status")["reply"])
+        chat.model_fn = lambda prompt: "Model standup."
+        self.assertIn(summary, chat.standup()["reply"].splitlines())
+        chat.live_targets_fn = mock.Mock(side_effect=RuntimeError("offline"))
+        self.assertEqual(chat.build_live_context()["live_targets"], {})
 
     def test_bridge_fails_closed_without_env(self):
         with mock.patch.dict(os.environ, {}, clear=True):

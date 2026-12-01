@@ -9,6 +9,7 @@ import re
 import stat
 from pathlib import Path
 from typing import Any, Callable
+from urllib.request import urlopen
 
 _SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _LOCAL_BACKEND_RE = re.compile(r"\Alocal_[a-z0-9][a-z0-9_-]{0,63}\Z")
@@ -17,18 +18,14 @@ _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
-
 def _nonneg_int(v: Any) -> bool:
     return type(v) is int and v >= 0
-
 
 def _pos_int(v: Any) -> bool:
     return type(v) is int and v >= 1
 
-
 def _reject(rejected: list[dict[str, str]], name: str, reason: str) -> None:
     rejected.append({"file": name, "reason": reason})
-
 
 def _read_regular_at(dir_fd: int, name: str, max_bytes: int) -> tuple[bytes | None, str | None]:
     if not name or "/" in name or chr(92) in name or name in (".", ".."):
@@ -62,7 +59,6 @@ def _read_regular_at(dir_fd: int, name: str, max_bytes: int) -> tuple[bytes | No
     finally:
         os.close(fd)
 
-
 def _verify_digest(body: dict[str, Any], *, hmac_key: bytes | None = None) -> str | None:
     digest = body.get("report_sha256")
     if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
@@ -83,7 +79,6 @@ def _verify_digest(body: dict[str, Any], *, hmac_key: bytes | None = None) -> st
         if not hmac.compare_digest(expected_mac.encode("ascii"), mac.encode("ascii")):
             return "tampered hmac"
     return None
-
 
 def _validate_report(body: dict[str, Any], *, hmac_key: bytes | None = None) -> str | None:
     err = _verify_digest(body, hmac_key=hmac_key)
@@ -107,7 +102,6 @@ def _validate_report(body: dict[str, Any], *, hmac_key: bytes | None = None) -> 
     if findings is not None and not isinstance(findings, list):
         return "invalid findings"
     return None
-
 
 def load_publishing_reports(
     reports_dir: Path,
@@ -170,7 +164,6 @@ def load_publishing_reports(
     finally:
         os.close(dir_fd)
 
-
 def make_publishing_fn(reports_dir: Path | None, *, hmac_key: bytes | None = None) -> Callable[[], dict]:
     if hmac_key is not None and (not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < 16):
         raise ValueError("hmac_key must be bytes of at least 16 bytes")
@@ -185,3 +178,34 @@ def make_publishing_fn(reports_dir: Path | None, *, hmac_key: bytes | None = Non
         return load_publishing_reports(reports_dir, hmac_key=hmac_key)
 
     return _load
+
+def parse_live_targets(raw: str | None) -> dict[str, str]:
+    return {name: url.rstrip("/") for entry in (raw or "").split(",") if "=" in entry for name, url in [tuple(part.strip() for part in entry.split("=", 1))] if re.fullmatch(r"[A-Za-z0-9_-]+", name) and re.match(r"https?://[^/\s]+", url)}
+
+def fetch_live_targets(targets: dict[str, str], *, http_fn=None) -> dict[str, dict]:
+    if http_fn is None:
+        def http_fn(url):
+            with urlopen(url, timeout=2) as response:
+                return json.loads(response.read(262144))
+    results = {}
+    for name, base in targets.items():
+        results[name] = {"ok": False, "error": "unreachable"}
+        try:
+            health = http_fn(f"{base}/health")
+            if not isinstance(health, dict) or health.get("ok") is not True:
+                continue
+            try:
+                rep = http_fn(f"{base}/api/reports")
+            except Exception:
+                rep = {}
+            rep = rep if isinstance(rep, dict) else {}
+            books = rep.get("books") if isinstance(rep.get("books"), list) else []
+            errors = sum(int(b.get("error_count") or 0) for b in books if isinstance(b, dict))
+            results[name] = {"ok": True, "git_sha": str(health.get("git_sha") or "")[:12], "books": len(books), "errors": errors}
+        except Exception:
+            pass
+    return results
+
+def make_live_targets_fn(raw: str | None, *, http_fn=None):
+    parsed = parse_live_targets(raw)
+    return (lambda: fetch_live_targets(parsed, http_fn=http_fn)) if parsed else None

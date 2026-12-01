@@ -214,6 +214,9 @@ def _publishing_counts(data: object) -> dict:
 def _display_name(item, *keys):
     return next((str(item[k]) for k in keys if item.get(k)), "") if isinstance(item, dict) else str(item or "")
 
+def _live_summary(ctx: dict) -> str:
+    return "\nLive apps: " + ", ".join(f"{name}=OK({info.get('git_sha', '')}, {info.get('books', 0)} books, {info.get('errors', 0)} err)" if info.get("ok") else f"{name}=DOWN" for name, info in ctx["live_targets"].items()) + "." if ctx.get("live_targets") else ""
+
 def _prompt_context(ctx: dict) -> dict:
     g = _display_name
     sprint = lambda x: {"name": g(x, "name", "id", "sprint_id")[:80], "status": g(x, "status", "state")[:40], "goal": g(x, "goal", "title", "summary")[:120]}
@@ -224,7 +227,7 @@ def _prompt_context(ctx: dict) -> dict:
         return {"title": g(x, "title", "name", "book_title")[:80], "status": g(x, "status", "verdict")[:40], "issue_count": len(raw) if isinstance(raw, list) else raw}
     pub = ctx.get("publishing") if isinstance(ctx.get("publishing"), dict) else {}
     lst = lambda key, fn, n: [fn(x) for x in (ctx.get(key) or [])[:n]]
-    return {"counts": ctx.get("counts") or {}, "running_sprints": lst("running_sprints", sprint, 8), "planned_sprints": lst("planned_sprints", sprint, 8), "visions": lst("visions", titled, 25), "pending_acceptances": lst("pending_acceptances", titled, 10), "recent_runs": lst("recent_runs", run, 8), "older_runs": lst("older_runs", run, 5), "publishing_books": [book(x) for x in _as_list(pub, "books")[:10]], "degraded": bool(ctx.get("degraded")), "errors": [str(e)[:120] for e in (ctx.get("errors") or [])[:5]]}
+    return {**({"live_targets": ctx.get("live_targets") or {}} if ctx.get("live_targets") else {}), "counts": ctx.get("counts") or {}, "running_sprints": lst("running_sprints", sprint, 8), "planned_sprints": lst("planned_sprints", sprint, 8), "visions": lst("visions", titled, 25), "pending_acceptances": lst("pending_acceptances", titled, 10), "recent_runs": lst("recent_runs", run, 8), "older_runs": lst("older_runs", run, 5), "publishing_books": [book(x) for x in _as_list(pub, "books")[:10]], "degraded": bool(ctx.get("degraded")), "errors": [str(e)[:120] for e in (ctx.get("errors") or [])[:5]]}
 
 def _sprint_groups(sprints: list) -> tuple[list, list]:
     running, planned = [], []
@@ -235,9 +238,9 @@ def _sprint_groups(sprints: list) -> tuple[list, list]:
 
 class OperatorChat:
     """Plain-English operator chat over live Agile and run state."""
-    def __init__(self, agile: AgileToolClient | None, store_snapshot_fn: Callable[[], dict] | None, publishing_fn: Callable[[], dict] | None = None, model_fn: Callable[[str], str] | None = None) -> None:
+    def __init__(self, agile: AgileToolClient | None, store_snapshot_fn: Callable[[], dict] | None, publishing_fn: Callable[[], dict] | None = None, model_fn: Callable[[str], str] | None = None, *, live_targets_fn=None) -> None:
         self.agile, self.store_snapshot_fn = agile, store_snapshot_fn
-        self.publishing_fn, self.model_fn = publishing_fn, model_fn
+        self.publishing_fn, self.model_fn, self.live_targets_fn = publishing_fn, model_fn, live_targets_fn
     def _safe(self, label: str, fn: Callable | None, errors: list) -> object:
         try:
             return fn() if fn is not None else None
@@ -258,23 +261,24 @@ class OperatorChat:
         runs, recent, older = _split_runs(snapshot)
         running, planned = _sprint_groups(sprints)
         counts = {"visions": len(visions), "sprints": len(sprints), "running_sprints": len(running), "planned_sprints": len(planned), "pending_acceptances": len(pending), "runs": len(runs), "recent_runs": len(recent), "older_runs": len(older), "publishing_total": int(pub_counts.get("total", 0) or 0)}
-        return {"visions": visions, "sprints": sprints, "running_sprints": running, "planned_sprints": planned, "pending_acceptances": pending, "snapshot": snapshot, "runs": runs, "live_runs": recent, "recent_runs": recent, "older_runs": older, "publishing": publishing, "publishing_counts": pub_counts, "counts": counts, "degraded": bool(errors), "errors": errors}
+        return {"live_targets": self._safe("live_targets", self.live_targets_fn, []) or {}, "visions": visions, "sprints": sprints, "running_sprints": running, "planned_sprints": planned, "pending_acceptances": pending, "snapshot": snapshot, "runs": runs, "live_runs": recent, "recent_runs": recent, "older_runs": older, "publishing": publishing, "publishing_counts": pub_counts, "counts": counts, "degraded": bool(errors), "errors": errors}
     def _deterministic_standup(self, ctx: dict) -> str:
         c = ctx["counts"]
         return f"Standup: {c['visions']} vision(s), {c['running_sprints']} running sprint(s), {c['planned_sprints']} planned sprint(s), {c['pending_acceptances']} pending acceptance(s), {c['recent_runs']} recent run(s), {c['older_runs']} older run(s), publishing total {c['publishing_total']}." + (" Some live sources were unavailable." if ctx["degraded"] else "")
     def _deterministic_answer(self, ctx: dict, question: str) -> str:
         low, nm = (question or "").lower(), _display_name
+        live = _live_summary(ctx) if any(word in low for word in ("live", "uat", "prod", "deploy", "health", "status", *_STANDUP_PHRASES)) else ""
         if "sprint" in low:
             lines = [f"- {nm(s, 'name', 'id', 'sprint_id', 'title')}: {nm(s, 'goal', 'summary')}" for s in (ctx.get("running_sprints") or [])]
-            return "Running sprints:\n" + ("\n".join(lines) if lines else "None running.") + f"\nPlanned sprints: {len(ctx.get('planned_sprints') or [])}."
+            return "Running sprints:\n" + ("\n".join(lines) if lines else "None running.") + f"\nPlanned sprints: {len(ctx.get('planned_sprints') or [])}." + live
         if "book" in low or "publish" in low:
             pub = ctx.get("publishing") if isinstance(ctx.get("publishing"), dict) else {}
             lines = [f"- {nm(b, 'title', 'name', 'book_title')}: {nm(b, 'status', 'verdict') or 'unknown'}" for b in _as_list(pub, "books")]
-            return "Publishing books:\n" + ("\n".join(lines) if lines else "No books found.")
+            return "Publishing books:\n" + ("\n".join(lines) if lines else "No books found.") + live
         if "vision" in low or "backlog" in low:
-            return f"{len(ctx.get('visions') or [])} vision(s): " + ((chr(59) + " ").join(nm(v, 'title', 'name') for v in (ctx.get('visions') or [])[:8]) or "none listed") + "."
+            return f"{len(ctx.get('visions') or [])} vision(s): " + ((chr(59) + " ").join(nm(v, 'title', 'name') for v in (ctx.get('visions') or [])[:8]) or "none listed") + "." + live
         names = [nm(s, "name", "id", "sprint_id", "title") for s in (ctx.get("running_sprints") or [])]
-        return self._deterministic_standup(ctx) + (f" Running: {', '.join(names)}." if names else "")
+        return self._deterministic_standup(ctx) + (f" Running: {', '.join(names)}." if names else "") + live
     def _model_reply(self, ctx: dict, suffix: str, fallback: str | None = None) -> tuple[str, str]:
         fallback = fallback if fallback is not None else self._deterministic_standup(ctx)
         if self.model_fn is not None:
@@ -288,7 +292,7 @@ class OperatorChat:
     def standup(self) -> dict:
         ctx = self.build_live_context()
         reply, source = self._model_reply(ctx, "Write a short plain-English standup.")
-        return redact_obj(_base_reply(reply, "standup", ctx["counts"], source=source))
+        return redact_obj(_base_reply(reply + _live_summary(ctx), "standup", ctx["counts"], source=source))
     def _resolve_vision_id(self, vision_id: str | None) -> str:
         if vision_id:
             return vision_id
