@@ -82,6 +82,20 @@ class HealthBridgeApprovalsTests(unittest.TestCase):
         fake = lambda m, u, h, p: cap if u.endswith("/v1/capacity") else {"answer": p["select"]["client"]}
         self.assertEqual(agent_bridge.call_agent("hi", broker_url="https://x", token="t", http_fn=fake), "muse")
 
+    def test_bridge_skips_fully_held_lane(self):
+        for held, unheld in ((["a", "b", "c"], 3), ([], 0)):
+            with self.subTest(held=held, unheld=unheld):
+                cap = {"clients": {"codex": {"workers": 3, "held_runs": held, "workers_unheld": unheld}, "muse": {"workers": 1, "workers_unheld": 1}}}
+                calls = []
+                def fake(method, url, headers, payload):
+                    if url.endswith("/v1/capacity"):
+                        return cap
+                    calls.append(payload["select"]["client"])
+                    return {"answer": "ok"}
+                self.assertEqual(agent_bridge._ordered_lanes("https://x", {}, fake), (agent_bridge.LANES[1],))
+                self.assertEqual(agent_bridge.call_agent("hi", broker_url="https://x", token="t", http_fn=fake), "ok")
+                self.assertEqual(calls, ["muse"])
+
     def test_bridge_fails_over_immediately_on_queued(self):
         calls = []
         fake = lambda m, u, h, p: {} if u.endswith("/v1/capacity") else (calls.append(p["select"]["client"]) or ({"id": "c1", "state": "queued"} if len(calls) == 1 else {"answer": "ok"}))
