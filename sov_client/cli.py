@@ -15,7 +15,7 @@ from sov_client.auth import validate_read_token, validate_secret_str
 from sov_client.events import EventBus
 from sov_client.redaction import redact_obj
 from sov_client.operator_chat import AgileToolClient, OperatorChat, SubprocessAgentBridge
-from sov_client.publishing_hub import make_publishing_fn
+from sov_client.publishing_hub import make_live_targets_fn, make_publishing_fn
 from sov_client.server import create_server
 from sov_client.store import FactoryStore, HumanAuthority
 
@@ -68,7 +68,7 @@ def _make_snapshot_fn(durable_dbs: list[str] | tuple[str, ...] | None):
     return _snapshot
 
 def _make_operator_chat(agile_cmd: str | None, agent_cmd: str | None, snapshot_fn, publishing_fn=None) -> OperatorChat:
-    return OperatorChat(AgileToolClient(agile_cmd) if agile_cmd else None, snapshot_fn, publishing_fn=publishing_fn, model_fn=SubprocessAgentBridge(agent_cmd) if agent_cmd else None)
+    return OperatorChat(AgileToolClient(agile_cmd) if agile_cmd else None, snapshot_fn, publishing_fn=publishing_fn, model_fn=SubprocessAgentBridge(agent_cmd) if agent_cmd else None, live_targets_fn=make_live_targets_fn(os.environ.get("SOV_LIVE_TARGETS")))
 
 def _print_result(out: dict, as_json: bool) -> None:
     scrubbed = redact_obj(out)
