@@ -1,0 +1,22 @@
+api_version: "1"
+id: ops.triage
+capability_tier: local_fast_triage
+propose_only: true
+max_runbook_bytes: 8192
+max_input_bytes: 16384
+timeout_s: 240
+allowed_dispositions:
+  - proceed
+  - block
+  - escalate
+  - park
+  - file_followup
+allowed_action_types:
+  - rerun_ci
+  - file_story
+  - route_to_builder
+  - merge_pr
+  - queue_land
+  - park_pr
+  - request_mark_approval
+  - add_note
