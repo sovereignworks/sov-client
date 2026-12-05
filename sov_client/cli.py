@@ -68,7 +68,8 @@ def _run_chat_command(args: argparse.Namespace) -> int:
     if args.cmd == "standup": out = chat.standup()
     elif args.cmd == "ask": out = chat.handle(args.question, actor=actor, confirm=bool(args.confirm))
     elif args.cmd == "file-story": out = chat.file_story(f"{args.title}\n\n{args.quote}" if args.quote else args.title, actor=actor, vision_id=args.vision_id, confirm=bool(args.confirm))
-    elif args.cmd == "approve": out = chat.record_approval(args.story_id, args.quote or "", actor=actor, confirm=bool(args.confirm))
+    elif args.cmd == "approve":
+        out = chat.record_approval(args.story_id, args.quote or "", actor=actor, confirm=bool(args.confirm), head_sha=args.head_sha, action_digest=args.action_digest, approval_story_id=args.approval_story_id, policy_sha=args.policy_sha, expires_at=args.expires_at, console_url=args.console_url)
     else: return _run_chat_repl(chat, actor)
     _print_result(out, as_json)
     return 0
@@ -100,6 +101,10 @@ def _add_chat_args(sub: argparse._SubParsersAction) -> None:
         if command in ("ask", "file-story", "approve"): p.add_argument("--confirm", action="store_true")
         if command in ("file-story", "approve"): p.add_argument("--quote", default="")
         if command == "file-story": p.add_argument("--vision-id", default=None)
+        if command == "approve":
+            p.add_argument("--story-id", dest="approval_story_id")
+            for option in ("--head-sha", "--action-digest", "--policy-sha", "--expires-at", "--console-url"):
+                p.add_argument(option)
 def _add_step_args(sub: argparse._SubParsersAction) -> None:
     commands = sub.add_parser("step").add_subparsers(dest="step_command", required=True)
     for name, source in (("run", "case"), ("replay", "cases")):
