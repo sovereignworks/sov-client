@@ -34,11 +34,16 @@ class LocalBacklogClient:
         vid = vision_id or "sovworks-core"
         self._run("INSERT INTO stories VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (sid, vid, title, body, tier, json.dumps(labels or []), "pending", _now()), write=True)
         return {"id": sid, "story_id": sid, "vision_id": vid, "title": title, "body": body, "tier": tier, "labels": labels or [], "status": "pending"}
-    def record_approval(self, story_id, actor, quote):
+    def record_approval(self, story_id, actor, quote, **meta):
         aid = uuid.uuid4().hex[:12]
-        self._run("INSERT INTO approvals VALUES (?, ?, ?, ?, ?)", (aid, story_id, actor, quote, _now()), write=True)
+        columns = [row["name"] for row in self._run("PRAGMA table_info(approvals)")]
+        for name in ("action_digest", "head_sha", "policy_sha", "expires_at", "approved_at", "console_url"):
+            if name in meta and name not in columns:
+                self._run(f"ALTER TABLE approvals ADD COLUMN {name} TEXT", write=True)
+        values = dict(zip(columns[:5], (aid, story_id, actor, quote, meta.get("approved_at") or _now()))) | meta
+        self._run(f"INSERT INTO approvals ({', '.join(values)}) VALUES ({', '.join('?' for _ in values)})", tuple(values.values()), write=True)
         self._run("UPDATE stories SET status = 'approved' WHERE id = ?", (story_id,), write=True)
-        return {"id": aid, "approval_id": aid, "story_id": story_id, "actor": actor, "quote": quote, "status": "approved"}
+        return dict(meta, id=aid, approval_id=aid, story_id=story_id, actor=actor, quote=quote, status="approved")
     def sprint_action(self, action, sprint_id, actor="owner", reason=""):
         status = {"pause": "paused", "resume": "active", "start": "active", "stop": "halted"}.get(action, action)
         self._run("INSERT INTO sprints VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at", (sprint_id, sprint_id, status, _now()), write=True)

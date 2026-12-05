@@ -164,8 +164,10 @@ class AgileToolClient:
     def list_pending_acceptances(self) -> object: return self.call("agile_list_pending_acceptances", {})
     def create_story(self, vision_id: str, title: str, body: str, tier: str = "now", labels: list | None = None) -> object:
         return self.call("agile_create_story", {"vision_id": vision_id, "title": title, "body": body, "tier": tier, "labels": list(labels or [])})
-    def record_approval(self, story_id: str, actor: str, quote: str) -> object:
-        return self.call("agile_link_story", {"story_id": story_id, "call_id": f"approval:{actor}", "note": f"APPROVED by {actor} ({datetime.now(timezone.utc).isoformat()}): {quote}"})
+    def record_approval(self, story_id: str, actor: str, quote: str, **meta) -> object:
+        note = json.dumps(dict(meta, actor=actor, quote=quote)) if meta else f"APPROVED by {actor} ({datetime.now(timezone.utc).isoformat()}): {quote}"
+        call_id = f"approval:{actor}:{meta['action_digest']}" if meta else f"approval:{actor}"
+        return self.call("agile_link_story", {"story_id": story_id, "call_id": call_id, "note": note})
     def sprint_action(self, action: str, sprint_id: str, *, actor: str = "owner", reason: str = "") -> object:
         tools = {"pause": "agile_sprint_pause", "resume": "agile_sprint_resume"}
         if action not in tools: raise ValueError("action must be pause or resume")
@@ -318,9 +320,16 @@ class OperatorChat:
         resolved = self._resolve_vision_id(vision_id) if confirm else (vision_id or "")
         preview = (f"{persona['name']} ({persona['app']} PO) is ready" if persona else "Ready") + f" to file story '{redact_text(title)}'. Confirm to create it."
         return redact_obj(self._mutate(mode="file_story", flag="created", confirm=confirm, preview=preview, missing="Agile is not configured, so I cannot file that story yet.", error="Could not file story", done=lambda result: f"Filed story {_extract_id(result) or title}.", run=lambda: self.agile.create_story(resolved, title, body, **labels), extra={"quote": request_text, "story": {"vision_id": resolved, "title": title, "body": body, "tier": "now", **labels}, **_persona_extra(persona)}, preview_extra={"title": title, "vision_id": resolved}, done_extra=lambda result: {"story_id": _extract_id(result)}))
-    def record_approval(self, story_id: str, quote: str, *, actor: str, confirm: bool = False) -> dict:
-        if hit := _check_dangerous_topic(f"{story_id or ''} {quote or ''}"): return _refusal(hit, recorded=False, story_id=story_id, quote=quote)
-        return redact_obj(self._mutate(mode="record_approval", flag="recorded", confirm=confirm, preview=f"Ready to record approval for story {redact_text(story_id or '')} with quote: {redact_text(quote or '')} Confirm to record it.", missing="Agile is not configured, so I cannot record approval yet.", error="Could not record approval", done=f"Recorded approval for story {story_id}.", run=lambda: self.agile.record_approval(story_id, actor, quote), extra={"story_id": story_id, "quote": quote}))
+    def record_approval(self, story_id: str, quote: str, *, actor: str, confirm: bool = False, head_sha=None, action_digest=None, approval_story_id=None, policy_sha=None, expires_at=None, console_url=None) -> dict:
+        meta = {}
+        if head_sha is not None or action_digest is not None:
+            if not re.fullmatch(r"[0-9a-fA-F]{40}", head_sha or ""):
+                return {"recorded": False, "error": "--head-sha must contain 40 hexadecimal characters"}
+            meta = redact_obj(dict(action_digest=action_digest or story_id, head_sha=head_sha.lower(), policy_sha=policy_sha, expires_at=expires_at, approved_at=datetime.now(timezone.utc).isoformat(), console_url=console_url))
+            story_id, actor, quote = redact_obj([approval_story_id or story_id, actor, quote])
+        elif hit := _check_dangerous_topic(f"{story_id or ''} {quote or ''}"):
+            return _refusal(hit, recorded=False, story_id=story_id, quote=quote)
+        return redact_obj(self._mutate(mode="record_approval", flag="recorded", confirm=confirm, preview=f"Ready to record approval for story {redact_text(story_id or '')} with quote: {redact_text(quote or '')} Confirm to record it.", missing="Agile is not configured, so I cannot record approval yet.", error="Could not record approval", done=f"Recorded approval for story {story_id}.", run=lambda: self.agile.record_approval(story_id, actor, quote, **meta), extra=dict(meta, story_id=story_id, quote=quote)))
     def sprint_control(self, action: str, sprint_id: str, *, actor: str, confirm: bool = False) -> dict:
         if action not in ("pause", "resume"): raise ValueError("action must be pause or resume")
         if hit := _check_dangerous_topic(f"{action} {sprint_id or ''} {actor or ''}"): return _refusal(hit, done=False, action=action, sprint_id=sprint_id)
