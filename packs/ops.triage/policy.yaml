@@ -1,0 +1,28 @@
+default_effect: deny
+propose_only: true
+forbidden_action_types:
+  - execute_shell
+  - run_command
+  - modify_workflow
+  - merge_workflow_pr
+  - modify_ruleset
+  - modify_branch_protection
+  - lift_hold
+  - delete_without_backup
+  - spend_money
+  - modify_keys
+  - modify_firewall
+  - create_account
+blocked_on_mark_only:
+  - merge_pr
+  - queue_land
+  - rerun_ci
+  - route_to_builder
+mark_only_categories:
+  - workflow_change
+  - ruleset_change
+  - money_spend
+  - destructive_delete
+  - keys_or_accounts
+  - firewall_or_network
+  - hold_lift

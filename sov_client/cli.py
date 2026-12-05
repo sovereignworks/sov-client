@@ -100,10 +100,41 @@ def _add_chat_args(sub: argparse._SubParsersAction) -> None:
         if command in ("ask", "file-story", "approve"): p.add_argument("--confirm", action="store_true")
         if command in ("file-story", "approve"): p.add_argument("--quote", default="")
         if command == "file-story": p.add_argument("--vision-id", default=None)
+def _add_step_args(sub: argparse._SubParsersAction) -> None:
+    commands = sub.add_parser("step").add_subparsers(dest="step_command", required=True)
+    for name, source in (("run", "case"), ("replay", "cases")):
+        parser = commands.add_parser(name)
+        parser.add_argument("step_id")
+        parser.add_argument("--" + source, required=True)
+        if name == "replay":
+            parser.add_argument("--injections")
+        for flag in ("pack-root", "llm-url", "broker-url", "model", "tier", "console-url"):
+            parser.add_argument("--" + flag, type=Path if flag == "pack-root" else str)
+        parser.add_argument("--json", action="store_true")
+def _run_step_command(args: argparse.Namespace) -> int:
+    from sov_client.step_runner import replay_step, run_step
+    options = {key: getattr(args, key) for key in ("pack_root", "llm_url", "broker_url", "model", "tier", "console_url")}
+    try:
+        if args.step_command == "run":
+            source = args.case
+            if source == "-":
+                source = sys.stdin.read()
+            elif not source.lstrip().startswith("{"):
+                source = Path(source).read_text(encoding="utf-8")
+            result = run_step(args.step_id, json.loads(source), **options)
+        else:
+            cases = [json.loads(line) for path in (args.cases, args.injections) if path
+                     for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+            result = replay_step(args.step_id, cases, **options)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        result = {"error": "step_request_failed"}
+    _print_result(result, True)
+    return 0
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sov-client")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for add_args in (_add_serve_args, _add_sign_args, _add_chat_args): add_args(sub)
+    _add_step_args(sub)
     return parser
 def _run_sign(args: argparse.Namespace, authority: HumanAuthority) -> int:
     payload = json.loads(args.payload)
@@ -136,6 +167,7 @@ def _run_serve(args: argparse.Namespace, authority: HumanAuthority) -> int:
     return 0
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if args.cmd == "step": return _run_step_command(args)
     if args.cmd in _CHAT_COMMANDS: return _run_chat_command(args)
     authority = HumanAuthority(_load_secret_env("SOV_CLIENT_HMAC_SECRET").encode("utf-8"))
     return _run_sign(args, authority) if args.cmd == "sign" else _run_serve(args, authority)
