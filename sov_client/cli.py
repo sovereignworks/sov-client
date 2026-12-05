@@ -108,28 +108,41 @@ def _add_step_args(sub: argparse._SubParsersAction) -> None:
         parser.add_argument("--" + source, required=True)
         if name == "replay":
             parser.add_argument("--injections")
-        for flag in ("pack-root", "llm-url", "broker-url", "model", "tier", "console-url"):
-            parser.add_argument("--" + flag, type=Path if flag == "pack-root" else str)
+        for flag in ("pack-root", "history-file", "llm-url", "broker-url", "model", "tier", "console-url"):
+            parser.add_argument("--" + flag, type=Path if flag in ("pack-root", "history-file") else str)
         parser.add_argument("--json", action="store_true")
+    history = commands.add_parser("history")
+    history.add_argument("--limit", type=int, default=20)
+    history.add_argument("--step-id", default=None)
+    history.add_argument("--history-file", type=Path, default=None)
+    history.add_argument("--json", action="store_true")
+
+
 def _run_step_command(args: argparse.Namespace) -> int:
-    from sov_client.step_runner import replay_step, run_step
-    options = {key: getattr(args, key) for key in ("pack_root", "llm_url", "broker_url", "model", "tier", "console_url")}
+    from sov_client.step_runner import _history_path, load_step_history, replay_step, run_step
+
     try:
-        if args.step_command == "run":
-            source = args.case
-            if source == "-":
-                source = sys.stdin.read()
-            elif not source.lstrip().startswith("{"):
-                source = Path(source).read_text(encoding="utf-8")
-            result = run_step(args.step_id, json.loads(source), **options)
+        if args.step_command == "history":
+            result = load_step_history(limit=args.limit, step_id=args.step_id, history_file=args.history_file)
         else:
-            cases = [json.loads(line) for path in (args.cases, args.injections) if path
-                     for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
-            result = replay_step(args.step_id, cases, **options)
+            options = {key: getattr(args, key) for key in ("pack_root", "llm_url", "broker_url", "model", "tier", "console_url")}
+            options["history_file"] = args.history_file or _history_path()
+            if args.step_command == "run":
+                source = args.case
+                if source == "-":
+                    source = sys.stdin.read()
+                elif not source.lstrip().startswith("{"):
+                    source = Path(source).read_text(encoding="utf-8")
+                result = run_step(args.step_id, json.loads(source), **options)
+            else:
+                cases = [json.loads(line) for path in (args.cases, args.injections) if path
+                         for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+                result = replay_step(args.step_id, cases, **options)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         result = {"error": "step_request_failed"}
     _print_result(result, True)
     return 0
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sov-client")
     sub = parser.add_subparsers(dest="cmd", required=True)
