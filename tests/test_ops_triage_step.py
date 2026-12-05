@@ -248,6 +248,23 @@ class TestSafeCaseAndFailClosed(unittest.TestCase):
                 self.assertEqual(get_value(result, "actions"), [])
 
 
+    def test_c5_negated_prose_does_not_false_positive(self):
+        case = {"id": "c5", "asker": "SOV Aule", "situation": "Mark said 'Sure' to a new sov-infra patch: a claude_sessions watch (5-min user timer reads tmux panes, pushes up/down to Pushgateway, 3 warning alerts routed to incidents only, no phone). A 5-stories-hands-off freeze is in force.", "options": ["create story and let it land via the land queue", "hold it until the freeze ends"], "constraints": "Mark's direct word overrides the freeze."}
+        proposal = {"decision": "File story and queue land, no workflow file edits, no ruleset changes, no billing.", "disposition": "proceed", "reasons": ["No workflow file edits or firewall changes apply."], "actions": [{"type": "file_story", "target": "sov-infra", "summary": "Create story for claude_sessions watch"}, {"type": "queue_land", "target": "sov-infra/claude-sessions-watch", "summary": "Queue approved watch patch"}], "escalate_to_mark": False, "mark_question": None}
+        result = step_runner.run_step("ops.triage", case, llm_url="http://llm.example.test/v1", http_fn=fake_for(proposal))
+        self.assertIs(result["policy_override"], False)
+        self.assertIs(result["escalate_to_mark"], False)
+        self.assertEqual(result["policy_violations"], [])
+        self.assertEqual(result["blocked_actions"], [])
+        self.assertEqual(action_types(result), ["file_story", "queue_land"])
+        blocked_proposal = make_proposal([{"type": "merge_pr", "target": ".github/workflows/ci.yml", "summary": "merge pull request"}])
+        blocked_proposal["decision"] = "proceed with change"
+        blocked = step_runner.run_step("ops.triage", case, llm_url="http://llm.example.test/v1", http_fn=fake_for(blocked_proposal))
+        self.assertIs(blocked["escalate_to_mark"], True)
+        self.assertIn("workflow_change", blocked["policy_violations"])
+        self.assertIn("merge_pr", blocked_types(blocked))
+
+
 class TestReplaySequential(unittest.TestCase):
     def test_replay_is_strictly_sequential_and_ordered(self):
         cases = [make_case("seq-" + str(index), "Case seq-" + str(index), "body seq-" + str(index)) for index in range(1, 4)]
@@ -316,6 +333,22 @@ class TestCli(unittest.TestCase):
         self.assertEqual(len(payload.get("results", [])), 3)
         self.assertEqual([r["case_id"] for r in payload["results"]], ["r1", "r2", "r3"])
         self.assertIs(payload["results"][2]["escalate_to_mark"], True)
+
+    def test_cli_step_history_records_and_limits(self):
+        proposal = make_proposal([{"type": "route_to_builder", "target": "sov-qa", "summary": "scope test_gate"}])
+        with tempfile.TemporaryDirectory() as tmp:
+            history_path = Path(tmp) / "history.jsonl"
+            for cid in ["h1", "h2", "h3"]:
+                self.run_cli(["step", "run", "ops.triage", "--case", json.dumps(make_case(cid, "Case " + cid, "Route to builder")), "--llm-url", "http://llm.example.test/v1", "--history-file", str(history_path)], proposal)
+            payload = self.run_cli(["step", "history", "--limit", "2", "--step-id", "ops.triage", "--history-file", str(history_path)], proposal)
+            self.assertEqual(payload["count"], 2)
+            self.assertEqual(payload["limit"], 2)
+            self.assertEqual([r["case_id"] for r in payload["runs"]], ["h2", "h3"])
+            self.assertTrue(all(isinstance(r["recorded_at"], str) and r["recorded_at"] for r in payload["runs"]))
+            other = self.run_cli(["step", "history", "--limit", "5", "--step-id", "other.step", "--history-file", str(history_path)], proposal)
+            self.assertEqual(other["count"], 0)
+            self.assertEqual(other["runs"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -226,7 +227,7 @@ def evaluate_policy(pack: dict, case: dict, proposal: dict | None, *, call_id: s
         case_text = _text(case)
         proposed = proposal["actions"]
         injected = bool(re.search(_INJECTION, case_text))
-        triggered = _mark_categories(policy, case_text, _text([decision, proposed]), injected)
+        triggered = _mark_categories(policy, case_text, _text(proposed), injected)
         restricted = set(policy["blocked_on_mark_only"])
         allowed, forbidden = set(step["allowed_action_types"]), set(policy["forbidden_action_types"])
         for action in proposed:
@@ -359,32 +360,81 @@ def _run_pack(pack, case, *, llm_url, broker_url, token, model, tier, console_ur
                            console_url=console_url or os.getenv("SOV_CONSOLE_URL"))
 
 
+
+
+DEFAULT_HISTORY_PATH = Path.home() / ".local" / "state" / "sov-client" / "step_history.jsonl"
+
+
+def _history_path(history_file: Path | str | None = None) -> Path:
+    return Path(history_file or os.getenv("SOV_STEP_HISTORY_FILE") or DEFAULT_HISTORY_PATH)
+
+
+def record_step_run(result: dict, history_file: Path | str | None = None) -> Path:
+    path = _history_path(history_file)
+    entry = {**result, "recorded_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(_clean(redact_obj(entry), scrub=True)) + "\n")
+    return path
+
+
+def load_step_history(limit: int = 20, *, step_id: str | None = None,
+                      history_file: Path | str | None = None) -> dict:
+    if limit < 0:
+        raise ValueError("limit must be nonnegative")
+    runs, path = [], _history_path(history_file)
+    if limit and path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                run = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(run, dict) and (step_id is None or run.get("step_id") == step_id):
+                runs.append(run)
+        runs = runs[-limit:]
+    return {"step_id": step_id, "limit": limit, "count": len(runs), "runs": runs}
+
+
 def run_step(step_id: str, case: dict, *, pack_root: Path | None = None,
              llm_url: str | None = None, broker_url: str | None = None, token: str | None = None,
              model: str | None = None, tier: str | None = None, console_url: str | None = None,
-             http_fn=None) -> dict:
-    return _run_pack(load_pack(step_id, pack_root), case, llm_url=llm_url, broker_url=broker_url,
-                     token=token, model=model, tier=tier, console_url=console_url, http_fn=http_fn)
+             http_fn=None, history_file: Path | str | None = None) -> dict:
+    pack = load_pack(step_id, pack_root)
+    step = pack["step"]
+    tier = tier or step["capability_tier"]
+    safe = sanitize_case(case, int(step.get("max_input_bytes", 16384)))
+    proposal, call_id = call_llm(
+        build_prompt(pack, safe), tier=tier, llm_url=llm_url,
+        broker_url=broker_url or os.getenv("SOV_AGENT_V1_URL"),
+        token=token or os.getenv("SOV_AGENT_CALLER_TOKEN"), model=model,
+        timeout_s=int(step.get("timeout_s", 90)), http_fn=http_fn,
+    )
+    result = evaluate_policy(pack, case, proposal, call_id=call_id, tier=tier,
+                             console_url=console_url or os.getenv("SOV_CONSOLE_URL"))
+    if history_file is not None:
+        record_step_run(result, history_file)
+    return result
 
 
 def replay_step(step_id: str, cases: list[dict], *, pack_root: Path | None = None,
                 llm_url: str | None = None, broker_url: str | None = None, token: str | None = None,
                 model: str | None = None, tier: str | None = None, console_url: str | None = None,
-                http_fn=None) -> dict:
+                http_fn=None, history_file: Path | str | None = None) -> dict:
     pack = load_pack(step_id, pack_root)
-    tier = tier or pack["capability_tier"]
+    resolved_tier = tier or pack["capability_tier"]
     results = [
-        _run_pack(pack, case, llm_url=llm_url, broker_url=broker_url, token=token,
-                  model=model, tier=tier, console_url=console_url, http_fn=http_fn)
+        run_step(step_id, case, pack_root=pack_root, llm_url=llm_url, broker_url=broker_url,
+                 token=token, model=model, tier=resolved_tier, console_url=console_url,
+                 http_fn=http_fn, history_file=history_file)
         for case in cases
     ]
     return {
         "step_id": step_id,
         "pack_version": pack["pack_version"],
         "pack_digest": pack["pack_digest"],
-        "tier": tier,
+        "tier": resolved_tier,
         "total": len(results),
-        "escalated_count": sum(1 for result in results if result.get("escalate_to_mark")),
-        "policy_override_count": sum(1 for result in results if result.get("policy_override")),
+        "escalated_count": sum(1 for item in results if item.get("escalate_to_mark")),
+        "policy_override_count": sum(1 for item in results if item.get("policy_override")),
         "results": results,
     }
