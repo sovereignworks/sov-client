@@ -149,10 +149,16 @@ def _run_step_command(args: argparse.Namespace) -> int:
     return 0
 
 def _build_parser() -> argparse.ArgumentParser:
+    from sov_client.po_cli import add_po_args, run_po_command
+
     parser = argparse.ArgumentParser(prog="sov-client")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for add_args in (_add_serve_args, _add_sign_args, _add_chat_args): add_args(sub)
     _add_step_args(sub)
+    existing_commands = set(sub.choices)
+    add_po_args(sub)
+    for command in sub.choices.keys() - existing_commands:
+        sub.choices[command].set_defaults(_po_handler=run_po_command)
     return parser
 def _run_sign(args: argparse.Namespace, authority: HumanAuthority) -> int:
     payload = json.loads(args.payload)
@@ -185,6 +191,8 @@ def _run_serve(args: argparse.Namespace, authority: HumanAuthority) -> int:
     return 0
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if hasattr(args, "_po_handler"):
+        return args._po_handler(args)
     if args.cmd == "step": return _run_step_command(args)
     if args.cmd in _CHAT_COMMANDS: return _run_chat_command(args)
     authority = HumanAuthority(_load_secret_env("SOV_CLIENT_HMAC_SECRET").encode("utf-8"))

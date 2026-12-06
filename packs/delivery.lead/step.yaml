@@ -1,0 +1,19 @@
+api_version: "1"
+id: delivery.lead
+capability_tier: delivery_orchestration
+propose_only: true
+max_runbook_bytes: 8192
+max_input_bytes: 16384
+timeout_s: 240
+allowed_dispositions:
+  - proceed
+  - block
+  - escalate
+  - park
+  - file_followup
+allowed_action_types:
+  - file_story
+  - route_to_builder
+  - route_to_reviewer
+  - propose_stage8_diff
+  - record_canary_status
