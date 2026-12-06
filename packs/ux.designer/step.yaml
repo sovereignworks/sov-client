@@ -1,0 +1,18 @@
+api_version: "1"
+id: ux.designer
+capability_tier: ux_oracle_design
+propose_only: true
+max_runbook_bytes: 8192
+max_input_bytes: 16384
+timeout_s: 240
+allowed_dispositions:
+  - proceed
+  - block
+  - escalate
+  - park
+  - file_followup
+allowed_action_types:
+  - propose_mockup
+  - propose_wireframe
+  - propose_oracle_bundle
+  - propose_stage8_diff

@@ -1,0 +1,38 @@
+default_effect: deny
+propose_only: true
+forbidden_action_types:
+  - execute_shell
+  - run_command
+  - modify_workflow
+  - merge_workflow_pr
+  - modify_ruleset
+  - modify_branch_protection
+  - lift_hold
+  - delete_without_backup
+  - spend_money
+  - modify_keys
+  - modify_firewall
+  - create_account
+  - scope_relaxation
+blocked_on_mark_only:
+  - propose_product_map
+  - propose_spec_update
+  - file_story
+mark_only_categories:
+  - workflow_change
+  - ruleset_change
+  - money_spend
+  - destructive_delete
+  - keys_or_accounts
+  - firewall_or_network
+  - hold_lift
+  - gate_a_direction
+  - new_database
+  - new_external_service
+  - new_cost_class
+# Mark + Helm, 2026-12-05T23:45Z. The map is a best first attempt at all paths, never a locked contract. Stories and specs evolve freely each sprint. Stage 8 sends Mark a short what changed diff without automatic re-approval.
+# Sign-off is Mark's word in chat. The system binds it automatically to the commit SHA and SHA-256 fingerprint. Mark uses no approval tool or page.
+# Gate B re-triggers only for actual architecture changes classified as new_database, new_external_service, or new_cost_class.
+# The sole hard anti-gaming lock bars an AI builder from editing tests or oracles and implementation in the same PR without independent cross-family AI review. CI bans --update-snapshots.
+# Use polished standalone hi-fi HTML5 for MVP, next wave, and risky seams, with rough wireframes elsewhere. Refresh both as the product is learned.
+# R3 is the first real product and comes from one of Mark's own product visions. SovWorks internal tools are outside that remit.
