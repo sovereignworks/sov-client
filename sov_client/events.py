@@ -1,4 +1,5 @@
 """Thread-safe ordered CloudEvents v1.0 SSE event bus with explicit resync on overflow."""
+
 from __future__ import annotations
 
 import copy
@@ -93,7 +94,9 @@ class EventBus:
             self._subscribers.append(q)
         return q
 
-    def subscribe_with_replay(self, last_seq: int | None) -> tuple[queue.Queue, int, list[dict], bool]:
+    def subscribe_with_replay(
+        self, last_seq: int | None
+    ) -> tuple[queue.Queue, int, list[dict], bool]:
         """Atomically subscribe and capture replay/gap state so no event falls between subscribe and replay."""
         q: queue.Queue = queue.Queue(maxsize=self._sub_maxsize)
         with self._lock:

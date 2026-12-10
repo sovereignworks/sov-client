@@ -1,23 +1,39 @@
 """Secret, credential, PEM, and private-hostname redaction helpers (linear O(N))."""
+
 from __future__ import annotations
 
 import json
 import os
 import re
 
-_ALLOWED_ENV_KEYS = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TMPDIR")
+_ALLOWED_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "XDG_RUNTIME_DIR",
+    "TMPDIR",
+)
 _SCRUBBED = "<scrubbed>"
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-_MASKED_KEYS = frozenset("password passwd secret token api_key apikey private_key authorization cookie credential credentials hmac_key access_key auth".split())
-_MASKED_COMPACT = frozenset("password passwd secret token apikey privatekey secretkey hmackey accesskey accesstoken authtoken authorization setcookie cookie credential credentials auth".split())
+_MASKED_KEYS = frozenset(
+    "password passwd secret token api_key apikey private_key authorization cookie credential credentials hmac_key access_key auth".split()
+)
+_MASKED_COMPACT = frozenset(
+    "password passwd secret token apikey privatekey secretkey hmackey accesskey accesstoken authtoken authorization setcookie cookie credential credentials auth".split()
+)
 _MASKED_KEY_ALT = r"password|passwd|api_?key|private_?key|secret_?key|hmac_?key|access_?key|access_?token|auth_?token|authorization|set[-_]?cookie|credentials?|secret|token|cookie|auth"
 _KEY_ASSIGN_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])(?:([\"'])((?:[^\"'\\\r\n]|\\[^\r\n]){1,64})\1\s*[:=][ \t]*"
     r"|(" + _MASKED_KEY_ALT + r")[ \t]*[:=][ \t]*)"
 )
 
+
 def scrubbed_subprocess_env() -> dict[str, str]:
     return {key: os.environ[key] for key in _ALLOWED_ENV_KEYS if key in os.environ}
+
 
 def _decode_quoted_key(raw: str) -> str:
     if "\\" not in raw:
@@ -26,6 +42,7 @@ def _decode_quoted_key(raw: str) -> str:
         return json.loads('"' + raw + '"')
     except ValueError:
         return raw
+
 
 def _redact_pem_blocks(text: str) -> str:
     parts, i = [], 0
@@ -42,6 +59,7 @@ def _redact_pem_blocks(text: str) -> str:
             break
         i = end_close + 5
     return "".join(parts)
+
 
 def _redact_tailnet_hosts(text: str) -> str:
     suffix = "." + "ts" + ".net"
@@ -71,6 +89,7 @@ def _redact_tailnet_hosts(text: str) -> str:
         i = end
     return "".join(parts)
 
+
 def _header_tail_end(text: str, end_idx: int) -> int:
     i, n = end_idx, len(text)
     has_non_ws = False
@@ -79,6 +98,7 @@ def _header_tail_end(text: str, end_idx: int) -> int:
             has_non_ws = True
         i += 1
     return i if has_non_ws else end_idx
+
 
 def _redact_masked_assignments(text: str) -> str:
     parts, pos = [], 0
@@ -150,6 +170,7 @@ def _redact_masked_assignments(text: str) -> str:
     parts.append(text[pos:])
     return "".join(parts)
 
+
 def redact_text(text: str) -> str:
     if not text:
         return ""
@@ -158,15 +179,30 @@ def redact_text(text: str) -> str:
     out = re.sub(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b", _SCRUBBED, out)
     return re.sub(r"\bgh[pousr]_[A-Za-z0-9]{8,}\b", _SCRUBBED, out)
 
+
 def _is_masked_key(key: object) -> bool:
     compact = re.sub(r"[^a-z0-9]", "", str(key).lower())
     low = str(key).strip().lower().replace("-", "_").replace(" ", "_")
     parts = {part for part in low.split("_") if part}
-    return compact in _MASKED_COMPACT or low in _MASKED_KEYS or bool(parts & _MASKED_KEYS) or any(low == name or low.endswith("_" + name) or low.startswith(name + "_") for name in _MASKED_KEYS)
+    return (
+        compact in _MASKED_COMPACT
+        or low in _MASKED_KEYS
+        or bool(parts & _MASKED_KEYS)
+        or any(
+            low == name or low.endswith("_" + name) or low.startswith(name + "_")
+            for name in _MASKED_KEYS
+        )
+    )
+
 
 def redact_obj(obj: object) -> object:
     if isinstance(obj, dict):
-        return {(redact_text(key) if isinstance(key, str) else key): (_SCRUBBED if _is_masked_key(key) else redact_obj(value)) for key, value in obj.items()}
+        return {
+            (redact_text(key) if isinstance(key, str) else key): (
+                _SCRUBBED if _is_masked_key(key) else redact_obj(value)
+            )
+            for key, value in obj.items()
+        }
     if isinstance(obj, list):
         return [redact_obj(value) for value in obj]
     if isinstance(obj, tuple):
@@ -174,6 +210,7 @@ def redact_obj(obj: object) -> object:
     if isinstance(obj, str):
         return redact_text(obj)
     return obj
+
 
 scrub_secrets_text = redact_text
 scrub_secrets_obj = redact_obj

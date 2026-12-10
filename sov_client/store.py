@@ -1,4 +1,5 @@
 """Atomic SQLite FactoryStore and UTF-8-safe HMAC HumanAuthority."""
+
 from __future__ import annotations
 
 import hashlib
@@ -70,8 +71,16 @@ CREATE TABLE IF NOT EXISTS draft_proposals (
 """
 
 
-def proposal_content_hash(title: str, repo: str, risk_tier: str, oracles: list[str], summary: str) -> str:
-    canonical = {"title": title, "repo": repo, "risk_tier": risk_tier, "oracles": oracles, "summary": summary}
+def proposal_content_hash(
+    title: str, repo: str, risk_tier: str, oracles: list[str], summary: str
+) -> str:
+    canonical = {
+        "title": title,
+        "repo": repo,
+        "risk_tier": risk_tier,
+        "oracles": oracles,
+        "summary": summary,
+    }
     body = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(body).hexdigest()
 
@@ -142,7 +151,12 @@ class FactoryStore:
                 "UPDATE control_state SET paused=?, reason=?, updated_by=?, updated_at=? WHERE id=1",
                 (1 if paused else 0, str(reason), actor.strip(), now),
             )
-        return {"paused": paused, "reason": str(reason), "updated_by": actor.strip(), "updated_at": now}
+        return {
+            "paused": paused,
+            "reason": str(reason),
+            "updated_by": actor.strip(),
+            "updated_at": now,
+        }
 
     def schedule_sprint(
         self, title: str, repo: str, story_ids: list[str], actor: str, max_reworks: int = 3
@@ -153,7 +167,11 @@ class FactoryStore:
             raise ValueError("repo required")
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("actor required")
-        if not isinstance(story_ids, list) or not story_ids or not all(isinstance(s, str) and s.strip() for s in story_ids):
+        if (
+            not isinstance(story_ids, list)
+            or not story_ids
+            or not all(isinstance(s, str) and s.strip() for s in story_ids)
+        ):
             raise ValueError("story_ids must be non-empty list of strings")
         if type(max_reworks) is not int or not (1 <= max_reworks <= 5):
             raise ValueError("max_reworks must be int in 1..5")
@@ -164,20 +182,37 @@ class FactoryStore:
                 raise RuntimeError("factory is paused")
             conn.execute(
                 "INSERT INTO scheduled_sprints VALUES (?,?,?,?,?,?,?,?,?)",
-                (sid, title.strip(), repo.strip(), json.dumps(story_ids), actor.strip(), max_reworks, "queued", 0, None),
+                (
+                    sid,
+                    title.strip(),
+                    repo.strip(),
+                    json.dumps(story_ids),
+                    actor.strip(),
+                    max_reworks,
+                    "queued",
+                    0,
+                    None,
+                ),
             )
             row = conn.execute("SELECT * FROM scheduled_sprints WHERE id=?", (sid,)).fetchone()
         return self._sprint_row(row)
 
     def update_sprint_status(
-        self, sprint_id: str, status: str, *, rework_count: int | None = None, last_error: str | None = None
+        self,
+        sprint_id: str,
+        status: str,
+        *,
+        rework_count: int | None = None,
+        last_error: str | None = None,
     ) -> dict:
         if status not in {"queued", "running", "completed", "halted"}:
             raise ValueError("invalid sprint status")
         if rework_count is not None and (type(rework_count) is not int or rework_count < 0):
             raise ValueError("invalid rework_count")
         with self._write() as conn:
-            row = conn.execute("SELECT * FROM scheduled_sprints WHERE id=?", (sprint_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM scheduled_sprints WHERE id=?", (sprint_id,)
+            ).fetchone()
             if row is None:
                 raise ValueError("sprint not found")
             rc = row["rework_count"] if rework_count is None else rework_count
@@ -186,7 +221,9 @@ class FactoryStore:
                 "UPDATE scheduled_sprints SET status=?, rework_count=?, last_error=? WHERE id=?",
                 (status, rc, err, sprint_id),
             )
-            row = conn.execute("SELECT * FROM scheduled_sprints WHERE id=?", (sprint_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM scheduled_sprints WHERE id=?", (sprint_id,)
+            ).fetchone()
         return self._sprint_row(row)
 
     def create_proposal(
@@ -198,29 +235,51 @@ class FactoryStore:
             raise ValueError("repo required")
         if risk_tier not in {"low", "medium", "high"}:
             raise ValueError("invalid risk_tier")
-        if not isinstance(oracles, list) or not oracles or not all(isinstance(o, str) and o.strip() for o in oracles):
+        if (
+            not isinstance(oracles, list)
+            or not oracles
+            or not all(isinstance(o, str) and o.strip() for o in oracles)
+        ):
             raise ValueError("oracles must be non-empty list of strings")
         pid = str(uuid.uuid4())
         with self._write() as conn:
             conn.execute(
                 "INSERT INTO draft_proposals VALUES (?,?,?,?,?,?,?)",
-                (pid, title.strip(), repo.strip(), risk_tier, json.dumps(oracles), str(summary), "review"),
+                (
+                    pid,
+                    title.strip(),
+                    repo.strip(),
+                    risk_tier,
+                    json.dumps(oracles),
+                    str(summary),
+                    "review",
+                ),
             )
             row = conn.execute("SELECT * FROM draft_proposals WHERE id=?", (pid,)).fetchone()
         return self._proposal_row(row)
 
-    def decide_proposal(self, proposal_id: str, decision: str, actor: str, *, expected_hash: str | None = None) -> dict:
+    def decide_proposal(
+        self, proposal_id: str, decision: str, actor: str, *, expected_hash: str | None = None
+    ) -> dict:
         if decision not in {"approve", "reject"}:
             raise ValueError("invalid decision")
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("actor required")
         created_sprint: dict | None = None
         with self._write() as conn:
-            row = conn.execute("SELECT * FROM draft_proposals WHERE id=?", (proposal_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM draft_proposals WHERE id=?", (proposal_id,)
+            ).fetchone()
             if row is None:
                 raise ValueError("proposal not found")
             if expected_hash is not None:
-                actual = proposal_content_hash(row["title"], row["repo"], row["risk_tier"], json.loads(row["oracles_json"]), row["summary"])
+                actual = proposal_content_hash(
+                    row["title"],
+                    row["repo"],
+                    row["risk_tier"],
+                    json.loads(row["oracles_json"]),
+                    row["summary"],
+                )
                 if not hmac.compare_digest(actual, str(expected_hash).strip()):
                     raise ValueError("content_hash mismatch")
             if row["status"] != "review":
@@ -229,18 +288,34 @@ class FactoryStore:
                 ctrl = conn.execute("SELECT paused FROM control_state WHERE id=1").fetchone()
                 if ctrl and bool(ctrl["paused"]):
                     raise RuntimeError("factory is paused")
-                conn.execute("UPDATE draft_proposals SET status='approved' WHERE id=?", (proposal_id,))
+                conn.execute(
+                    "UPDATE draft_proposals SET status='approved' WHERE id=?", (proposal_id,)
+                )
                 sid = str(uuid.uuid4())
                 oracles = json.loads(row["oracles_json"])
                 conn.execute(
                     "INSERT INTO scheduled_sprints VALUES (?,?,?,?,?,?,?,?,?)",
-                    (sid, row["title"], row["repo"], json.dumps(oracles), actor.strip(), 3, "queued", 0, None),
+                    (
+                        sid,
+                        row["title"],
+                        row["repo"],
+                        json.dumps(oracles),
+                        actor.strip(),
+                        3,
+                        "queued",
+                        0,
+                        None,
+                    ),
                 )
                 srow = conn.execute("SELECT * FROM scheduled_sprints WHERE id=?", (sid,)).fetchone()
                 created_sprint = self._sprint_row(srow)
             else:
-                conn.execute("UPDATE draft_proposals SET status='rejected' WHERE id=?", (proposal_id,))
-            prow = conn.execute("SELECT * FROM draft_proposals WHERE id=?", (proposal_id,)).fetchone()
+                conn.execute(
+                    "UPDATE draft_proposals SET status='rejected' WHERE id=?", (proposal_id,)
+                )
+            prow = conn.execute(
+                "SELECT * FROM draft_proposals WHERE id=?", (proposal_id,)
+            ).fetchone()
         out = self._proposal_row(prow)
         out["sprint"] = created_sprint
         return out
@@ -259,13 +334,18 @@ class FactoryStore:
             try:
                 conn.row_factory = sqlite3.Row
                 tables = {
-                    r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
                 }
                 if "workflow_runs" not in tables:
                     continue
                 run_rows = conn.execute("SELECT * FROM workflow_runs").fetchall()
                 step_rows = (
-                    conn.execute("SELECT * FROM workflow_steps").fetchall() if "workflow_steps" in tables else []
+                    conn.execute("SELECT * FROM workflow_steps").fetchall()
+                    if "workflow_steps" in tables
+                    else []
                 )
             except sqlite3.Error:
                 continue
@@ -274,31 +354,37 @@ class FactoryStore:
             steps: dict[str, list[dict]] = {}
             for s in step_rows:
                 keys = _row_keys(s)
-                s_rid = s["run_id"] if "run_id" in keys and s["run_id"] is not None else (
-                    s["workflow_run_id"] if "workflow_run_id" in keys else None
+                s_rid = (
+                    s["run_id"]
+                    if "run_id" in keys and s["run_id"] is not None
+                    else (s["workflow_run_id"] if "workflow_run_id" in keys else None)
                 )
                 if s_rid is None:
                     continue
                 steps.setdefault(str(s_rid), []).append(self._step_row(s, str(s_rid)))
             for r in run_rows:
                 keys = _row_keys(r)
-                rid = r["run_id"] if "run_id" in keys and r["run_id"] is not None else (
-                    r["id"] if "id" in keys else None
+                rid = (
+                    r["run_id"]
+                    if "run_id" in keys and r["run_id"] is not None
+                    else (r["id"] if "id" in keys else None)
                 )
                 if rid is None:
                     continue
                 row_id = r["id"] if "id" in keys else rid
-                runs.append({
-                    "id": row_id,
-                    "run_id": rid,
-                    "workflow_id": r["workflow_id"] if "workflow_id" in keys else None,
-                    "workflow_name": r["workflow_name"] if "workflow_name" in keys else None,
-                    "status": r["status"] if "status" in keys else "unknown",
-                    "error": r["error"] if "error" in keys else None,
-                    "created_at": r["created_at"] if "created_at" in keys else None,
-                    "updated_at": r["updated_at"] if "updated_at" in keys else None,
-                    "steps": steps.get(str(rid), steps.get(str(row_id), [])),
-                })
+                runs.append(
+                    {
+                        "id": row_id,
+                        "run_id": rid,
+                        "workflow_id": r["workflow_id"] if "workflow_id" in keys else None,
+                        "workflow_name": r["workflow_name"] if "workflow_name" in keys else None,
+                        "status": r["status"] if "status" in keys else "unknown",
+                        "error": r["error"] if "error" in keys else None,
+                        "created_at": r["created_at"] if "created_at" in keys else None,
+                        "updated_at": r["updated_at"] if "updated_at" in keys else None,
+                        "steps": steps.get(str(rid), steps.get(str(row_id), [])),
+                    }
+                )
         runs.sort(key=lambda r: (r.get("updated_at") or 0, r.get("created_at") or 0), reverse=True)
         return runs[:25]
 
@@ -318,7 +404,9 @@ class FactoryStore:
                 }
                 sprints = [
                     self._sprint_row(r)
-                    for r in conn.execute("SELECT * FROM scheduled_sprints ORDER BY rowid").fetchall()
+                    for r in conn.execute(
+                        "SELECT * FROM scheduled_sprints ORDER BY rowid"
+                    ).fetchall()
                 ]
                 proposals = [
                     self._proposal_row(r)
@@ -338,7 +426,9 @@ class FactoryStore:
                 "active_runs": sum(1 for r in durable if r.get("status") == "running"),
                 "queued_sprints": sum(1 for s in sprints if s["status"] == "queued"),
                 "review_proposals": sum(1 for p in proposals if p["status"] == "review"),
-                "failed_runs": sum(1 for r in durable if r.get("status") in {"failed", "halted", "error"}),
+                "failed_runs": sum(
+                    1 for r in durable if r.get("status") in {"failed", "halted", "error"}
+                ),
             },
         }
 
@@ -367,7 +457,13 @@ class FactoryStore:
             "oracles": json.loads(row["oracles_json"]),
             "summary": row["summary"],
             "status": row["status"],
-            "content_hash": proposal_content_hash(row["title"], row["repo"], row["risk_tier"], json.loads(row["oracles_json"]), row["summary"]),
+            "content_hash": proposal_content_hash(
+                row["title"],
+                row["repo"],
+                row["risk_tier"],
+                json.loads(row["oracles_json"]),
+                row["summary"],
+            ),
         }
 
     @staticmethod

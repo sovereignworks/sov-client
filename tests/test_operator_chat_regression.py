@@ -1,4 +1,5 @@
 """Regression tests for operator chat, scrubbing, and sov chat CLI."""
+
 from __future__ import annotations
 
 import contextlib
@@ -86,7 +87,9 @@ class FakeAgile:
         return {"recorded": True}
 
     def sprint_action(self, action, sprint_id, *, actor="owner", reason=""):
-        self.sprint_actions.append({"action": action, "sprint_id": sprint_id, "actor": actor, "reason": reason})
+        self.sprint_actions.append(
+            {"action": action, "sprint_id": sprint_id, "actor": actor, "reason": reason}
+        )
         return {"done": True}
 
 
@@ -129,10 +132,7 @@ class ScrubTests(unittest.TestCase):
         api_value = "supersecret" + "value"
         password_value = "hunter" + "2"
         host_value = "box.example." + "ts.net"
-        pem = (
-            "-----BEGIN " + "PRIVATE KEY-----\nabc123\n"
-            "-----END " + "PRIVATE KEY-----"
-        )
+        pem = "-----BEGIN " + "PRIVATE KEY-----\nabc123\n-----END " + "PRIVATE KEY-----"
         text = " ".join(
             [
                 "key",
@@ -167,9 +167,7 @@ class ScrubTests(unittest.TestCase):
         done = subprocess.CompletedProcess(
             args=["fake"], returncode=0, stdout='{"ok": true}', stderr=""
         )
-        with mock.patch.dict(
-            os.environ, {"SOV_ENV": "dev-preview"}, clear=False
-        ):
+        with mock.patch.dict(os.environ, {"SOV_ENV": "dev-preview"}, clear=False):
             self.assertNotIn("SOV_ENV", scrubbed_subprocess_env())
             with mock.patch(
                 "sov_client.operator_chat._subprocess_run",
@@ -186,9 +184,7 @@ class ScrubTests(unittest.TestCase):
         done = subprocess.CompletedProcess(
             args=["fake"], returncode=0, stdout=" calm answer ", stderr=""
         )
-        with mock.patch(
-            "sov_client.operator_chat._subprocess_run", return_value=done
-        ) as run:
+        with mock.patch("sov_client.operator_chat._subprocess_run", return_value=done) as run:
             answer = SubprocessAgentBridge("fake-agent")("hello " + secret)
         self.assertEqual(answer, "calm answer")
         self.assertNotIn(secret, run.call_args.args[2])
@@ -200,17 +196,13 @@ class AgileClientLiveSchemaTests(unittest.TestCase):
         done = subprocess.CompletedProcess(
             args=["fake"], returncode=0, stdout='{"ok": true}', stderr=""
         )
-        with mock.patch(
-            "sov_client.operator_chat._subprocess_run", return_value=done
-        ) as run:
+        with mock.patch("sov_client.operator_chat._subprocess_run", return_value=done) as run:
             fn(AgileToolClient("fake-agile"))
         args = run.call_args.args[0]
         return args[1], json.loads(args[2])
 
     def test_record_approval_uses_agile_link_story(self) -> None:
-        tool, payload = self._capture(
-            lambda c: c.record_approval("story-1", "owner", "Looks good")
-        )
+        tool, payload = self._capture(lambda c: c.record_approval("story-1", "owner", "Looks good"))
         self.assertEqual(tool, "agile_link_story")
         self.assertEqual(payload["story_id"], "story-1")
         self.assertEqual(payload["call_id"], "approval:owner")
@@ -220,9 +212,7 @@ class AgileClientLiveSchemaTests(unittest.TestCase):
         self.assertNotIn("quote", payload)
 
     def test_sprint_action_uses_name_by_reason(self) -> None:
-        tool, payload = self._capture(
-            lambda c: c.sprint_action("pause", "sprint-1", actor="owner")
-        )
+        tool, payload = self._capture(lambda c: c.sprint_action("pause", "sprint-1", actor="owner"))
         self.assertEqual(tool, "agile_sprint_pause")
         self.assertEqual(
             payload,
@@ -232,9 +222,7 @@ class AgileClientLiveSchemaTests(unittest.TestCase):
             lambda c: c.sprint_action("resume", "sprint-2", actor="alice", reason="ready")
         )
         self.assertEqual(tool, "agile_sprint_resume")
-        self.assertEqual(
-            payload, {"name": "sprint-2", "by": "alice", "reason": "ready"}
-        )
+        self.assertEqual(payload, {"name": "sprint-2", "by": "alice", "reason": "ready"})
         self.assertNotIn("sprint_id", payload)
 
 
@@ -289,28 +277,20 @@ class MutationTests(unittest.TestCase):
     def test_record_approval_preview_then_confirm(self) -> None:
         chat, fake = _make_chat()
         quote = "Looks good, ship it"
-        preview = chat.record_approval(
-            "story-1", quote, actor="owner", confirm=False
-        )
+        preview = chat.record_approval("story-1", quote, actor="owner", confirm=False)
         self.assertTrue(preview["needs_confirm"])
         self.assertEqual(fake.approvals, [])
-        done = chat.record_approval(
-            "story-1", quote, actor="owner", confirm=True
-        )
+        done = chat.record_approval("story-1", quote, actor="owner", confirm=True)
         self.assertTrue(done["recorded"])
         self.assertEqual(fake.approvals[0]["quote"], quote)
         self.assertEqual(fake.approvals[0]["story_id"], "story-1")
 
     def test_handle_approve_and_file_story_routes(self) -> None:
         chat, fake = _make_chat()
-        out = chat.handle(
-            "approve story-7 Looks good", actor="owner", confirm=True
-        )
+        out = chat.handle("approve story-7 Looks good", actor="owner", confirm=True)
         self.assertTrue(out["recorded"])
         self.assertEqual(fake.approvals[0]["quote"], "Looks good")
-        out = chat.handle(
-            "file story Add export button", actor="owner", confirm=False
-        )
+        out = chat.handle("file story Add export button", actor="owner", confirm=False)
         self.assertEqual(out["mode"], "file_story")
         self.assertTrue(out["needs_confirm"])
         self.assertIn("counts", out)
@@ -318,14 +298,10 @@ class MutationTests(unittest.TestCase):
 
     def test_sprint_control_preview_then_confirm(self) -> None:
         chat, fake = _make_chat()
-        preview = chat.sprint_control(
-            "pause", "sprint-1", actor="owner", confirm=False
-        )
+        preview = chat.sprint_control("pause", "sprint-1", actor="owner", confirm=False)
         self.assertTrue(preview["needs_confirm"])
         self.assertEqual(fake.sprint_actions, [])
-        done = chat.sprint_control(
-            "pause", "sprint-1", actor="owner", confirm=True
-        )
+        done = chat.sprint_control("pause", "sprint-1", actor="owner", confirm=True)
         self.assertTrue(done["done"])
         self.assertEqual(fake.sprint_actions[0]["action"], "pause")
         self.assertEqual(fake.sprint_actions[0]["sprint_id"], "sprint-1")
@@ -343,9 +319,7 @@ class MutationTests(unittest.TestCase):
             out = chat.handle(text, actor="owner", confirm=True)
             self.assertTrue(out.get("refused"), text)
             self.assertIn("signed approval", out["reply"].lower())
-        filed = chat.file_story(
-            "transfer money to a bank", actor="owner", confirm=True
-        )
+        filed = chat.file_story("transfer money to a bank", actor="owner", confirm=True)
         self.assertTrue(filed["refused"])
         self.assertEqual(fake.created, [])
         self.assertEqual(fake.approvals, [])

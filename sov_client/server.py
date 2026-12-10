@@ -1,4 +1,5 @@
 """Fail-closed minimalist BFF HTTP + SSE server for sov-client."""
+
 from __future__ import annotations
 
 import html
@@ -16,7 +17,14 @@ from urllib.parse import parse_qs, urlparse
 from sov_client.auth import LOGIN_HTML, ProxyIdentityAuth, ReadAuthenticator, is_same_origin
 from sov_client.api_routes import dispatch_api_post
 from sov_client.events import EventBus, RESYNC_SENTINEL, STOP_SENTINEL, format_sse
-from sov_client.net import HEADERS_TOO_LARGE_HTTP, LOOPBACK_HOSTS, canonical_host_header, capture_raw_headers, resolve_safe_bind, snapshot_event
+from sov_client.net import (
+    HEADERS_TOO_LARGE_HTTP,
+    LOOPBACK_HOSTS,
+    canonical_host_header,
+    capture_raw_headers,
+    resolve_safe_bind,
+    snapshot_event,
+)
 from sov_client.store import FactoryStore, HumanAuthority
 
 _MAX_BODY = 65536
@@ -53,12 +61,16 @@ def create_server(
         raise ValueError("authentication is mandatory and cannot be disabled")
     authenticator: ReadAuthenticator | None = None
     if read_token is not None:
-        authenticator = ReadAuthenticator(read_token, **({"ttl_s": session_ttl_s} if session_ttl_s is not None else {}))
+        authenticator = ReadAuthenticator(
+            read_token, **({"ttl_s": session_ttl_s} if session_ttl_s is not None else {})
+        )
     if authenticator is None and proxy_auth is None:
         raise ValueError("authentication required: configure read_token or trusted_proxy_users")
 
     allowed: set[str] = {resolved_ip}
-    raw_canon = canonical_host_header(f"[{host}]" if ":" in host and not host.startswith("[") else host)
+    raw_canon = canonical_host_header(
+        f"[{host}]" if ":" in host and not host.startswith("[") else host
+    )
     if raw_canon:
         allowed.add(raw_canon)
     if resolved_ip in LOOPBACK_HOSTS or raw_canon in LOOPBACK_HOSTS:
@@ -66,7 +78,9 @@ def create_server(
     if allowed_hosts is not None:
         allowed = set()
         for h in allowed_hosts:
-            ch = canonical_host_header(f"[{h}]" if h.count(":") > 1 and not h.startswith("[") else h)
+            ch = canonical_host_header(
+                f"[{h}]" if h.count(":") > 1 and not h.startswith("[") else h
+            )
             if ch is None:
                 raise ValueError(f"invalid allowed_host: {h!r}")
             allowed.add(ch)
@@ -77,14 +91,18 @@ def create_server(
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
         def setup(self) -> None:
             self.request.settimeout(_CONN_TIMEOUT_S)
             self._raw_header_lines: list[bytes] = []
             self._raw_headers_complete: bool = False
             super().setup()
+
         def parse_request(self) -> bool:
             orig_rfile = self.rfile
-            self._raw_header_lines, self.rfile, self._raw_headers_complete = capture_raw_headers(orig_rfile)
+            self._raw_header_lines, self.rfile, self._raw_headers_complete = capture_raw_headers(
+                orig_rfile
+            )
             if not self._raw_headers_complete:
                 self.close_connection = True
                 self.wfile.write(HEADERS_TOO_LARGE_HTTP)
@@ -94,8 +112,10 @@ def create_server(
                 return super().parse_request()
             finally:
                 self.rfile = orig_rfile
+
         def log_message(self, fmt, *args):
             return
+
         def _check_host(self) -> bool:
             hosts = self.headers.get_all("Host") or []
             if len(hosts) != 1:
@@ -106,6 +126,7 @@ def create_server(
                 self._send_json(421, {"error": "misdirected"})
                 return False
             return True
+
         def _is_proxy_authed(self) -> bool:
             if proxy_auth is None:
                 return False
@@ -115,7 +136,15 @@ def create_server(
                 return False
             if not peer_ip.is_loopback:
                 return False
-            return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete) is not None
+            return (
+                proxy_auth.authenticated_user(
+                    self.headers,
+                    raw_lines=self._raw_header_lines,
+                    complete=self._raw_headers_complete,
+                )
+                is not None
+            )
+
         def _proxy_actor(self) -> str | None:
             if proxy_auth is None:
                 return None
@@ -125,11 +154,18 @@ def create_server(
                 return None
             if not peer_ip.is_loopback:
                 return None
-            return proxy_auth.authenticated_user(self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete)
+            return proxy_auth.authenticated_user(
+                self.headers, raw_lines=self._raw_header_lines, complete=self._raw_headers_complete
+            )
+
         def _expected_scheme(self) -> str:
-            if self._is_proxy_authed() and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
+            if (
+                self._is_proxy_authed()
+                and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
+            ):
                 return "https"
             return "http"
+
         def _check_read_auth(self, *, is_browser_page: bool = False) -> bool:
             if self._is_proxy_authed():
                 return True
@@ -149,6 +185,7 @@ def create_server(
                     extra_headers={"WWW-Authenticate": 'Bearer realm="sov-client"'},
                 )
             return False
+
         def _read_body(self):
             raw = self.headers.get("Content-Length")
             if raw is None or not re.fullmatch(r"[0-9]{1,8}", raw.strip()):
@@ -166,15 +203,32 @@ def create_server(
                 self._send_json(400, {"error": "truncated body"})
                 return _BODY_ERR
             return data
+
         def _json_dict(self, body: bytes) -> dict | None:
             try:
                 obj = json.loads(body.decode("utf-8"))
             except (json.JSONDecodeError, UnicodeDecodeError):
                 return None
             return obj if isinstance(obj, dict) else None
-        def _send_json(self, code: int, obj: dict, *, extra_headers: dict[str, str] | None = None) -> None:
-            self._send_bytes(code, "application/json", json.dumps(obj, separators=(",", ":")).encode("utf-8"), extra_headers=extra_headers)
-        def _send_bytes(self, code: int, content_type: str, data: bytes, *, extra_headers: dict[str, str] | None = None) -> None:
+
+        def _send_json(
+            self, code: int, obj: dict, *, extra_headers: dict[str, str] | None = None
+        ) -> None:
+            self._send_bytes(
+                code,
+                "application/json",
+                json.dumps(obj, separators=(",", ":")).encode("utf-8"),
+                extra_headers=extra_headers,
+            )
+
+        def _send_bytes(
+            self,
+            code: int,
+            content_type: str,
+            data: bytes,
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
@@ -184,6 +238,7 @@ def create_server(
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+
         def _require_hmac(self, action: str, payload: dict) -> bool:
             actor = self.headers.get("X-Sov-Actor") or ""
             sig = self.headers.get("X-Sov-Sig") or ""
@@ -191,6 +246,7 @@ def create_server(
                 self._send_json(403, {"error": "forbidden"})
                 return False
             return True
+
         def do_GET(self) -> None:
             if not self._check_host():
                 return
@@ -202,14 +258,20 @@ def create_server(
             if not self._check_read_auth(is_browser_page=(path == "/")):
                 return
             if path == "/health":
-                health = {"ok": True, "service": "sov-client", "paused": store.is_paused()["paused"]}
+                health = {
+                    "ok": True,
+                    "service": "sov-client",
+                    "paused": store.is_paused()["paused"],
+                }
                 if isinstance(git_sha, str) and git_sha:
                     health["git_sha"] = git_sha
                 self._send_json(200, health)
             elif path == "/":
                 nonce = secrets.token_hex(8)
                 base = ui_html or "<!DOCTYPE html><html><body><h1>sov-client</h1></body></html>"
-                doc = base.replace("{{actor}}", html.escape("ui")).replace("{{nonce}}", html.escape(nonce))
+                doc = base.replace("{{actor}}", html.escape("ui")).replace(
+                    "{{nonce}}", html.escape(nonce)
+                )
                 self._send_bytes(200, "text/html; charset=utf-8", doc.encode("utf-8"))
             elif path == "/api/snapshot":
                 self._send_json(200, store.snapshot())
@@ -228,19 +290,29 @@ def create_server(
                     try:
                         self._send_json(200, publishing_fn())
                     except Exception as exc:
-                        self._send_json(200, {"degraded": True, "books": [], "rejected": [], "error": str(exc)})
+                        self._send_json(
+                            200, {"degraded": True, "books": [], "rejected": [], "error": str(exc)}
+                        )
             elif path == "/events":
                 self._handle_sse(parsed)
             else:
                 self._send_json(404, {"error": "not found"})
+
         def _handle_sse(self, parsed) -> None:
             cookie_sid = (
                 None
-                if (self._is_proxy_authed() or authenticator is None or authenticator.is_header_authenticated(self.headers))
+                if (
+                    self._is_proxy_authed()
+                    or authenticator is None
+                    or authenticator.is_header_authenticated(self.headers)
+                )
                 else authenticator.extract_session_cookie(self.headers)
             )
+
             def _session_ok() -> bool:
-                return cookie_sid is None or (authenticator is not None and authenticator.is_session_active(cookie_sid))
+                return cookie_sid is None or (
+                    authenticator is not None and authenticator.is_session_active(cookie_sid)
+                )
 
             qs = parse_qs(parsed.query)
             once = qs.get("once", ["0"])[0] == "1"
@@ -334,7 +406,9 @@ def create_server(
                 bus.unsubscribe(sub)
 
         def _handle_login(self) -> None:
-            if not is_same_origin(self.headers, require_header=False, expected_scheme=self._expected_scheme()):
+            if not is_same_origin(
+                self.headers, require_header=False, expected_scheme=self._expected_scheme()
+            ):
                 self._send_json(403, {"error": "cross-origin login rejected"})
                 return
             body = self._read_body()
@@ -383,9 +457,14 @@ def create_server(
                 return
             if not self._check_read_auth():
                 return
-            verified_hdr = bool((authenticator and authenticator.is_header_authenticated(self.headers)) or self._is_proxy_authed())
+            verified_hdr = bool(
+                (authenticator and authenticator.is_header_authenticated(self.headers))
+                or self._is_proxy_authed()
+            )
             if path == "/logout":
-                if not verified_hdr and not is_same_origin(self.headers, require_header=True, expected_scheme=self._expected_scheme()):
+                if not verified_hdr and not is_same_origin(
+                    self.headers, require_header=True, expected_scheme=self._expected_scheme()
+                ):
                     self._send_json(403, {"error": "csrf origin check failed"})
                     return
                 if authenticator is not None:
@@ -410,8 +489,17 @@ def create_server(
                     and authenticator.is_header_authenticated(self.headers)
                 )
                 if not bearer_auth:
-                    ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-                    if not is_same_origin(self.headers, require_header=True, expected_scheme=self._expected_scheme()) or ctype != "application/json":
+                    ctype = (
+                        (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    )
+                    if (
+                        not is_same_origin(
+                            self.headers,
+                            require_header=True,
+                            expected_scheme=self._expected_scheme(),
+                        )
+                        or ctype != "application/json"
+                    ):
                         self._send_json(403, {"error": "csrf origin or content-type check failed"})
                         return
             self._dispatch_api_post(path, payload)

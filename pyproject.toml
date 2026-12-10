@@ -14,3 +14,7 @@ include = ["sov_client*"]
 
 [tool.setuptools.package-data]
 sov_client = ["ui.html"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

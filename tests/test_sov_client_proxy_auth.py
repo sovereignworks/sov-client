@@ -1,4 +1,5 @@
 """Trusted loopback proxy-identity auth tests (Tailscale Serve + oauth2-proxy OIDC)."""
+
 from __future__ import annotations
 
 import http.client
@@ -26,7 +27,9 @@ class SovClientProxyIdentityTests(unittest.TestCase):
         self.user_a = "operator" + "@" + "example.invalid"
         self.user_b = "second" + "@" + "example.invalid"
 
-    def _start_proxy_server(self, users: tuple[str, ...] | None = None, *, allowed_hosts: tuple[str, ...] | None = None):
+    def _start_proxy_server(
+        self, users: tuple[str, ...] | None = None, *, allowed_hosts: tuple[str, ...] | None = None
+    ):
         srv = create_server(
             "127.0.0.1",
             0,
@@ -49,7 +52,14 @@ class SovClientProxyIdentityTests(unittest.TestCase):
         self.addCleanup(_stop)
         return port
 
-    def _req(self, port: int, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+    def _req(
+        self,
+        port: int,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict | None = None,
+    ):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             hdrs = {"Host": f"127.0.0.1:{port}"}
@@ -62,7 +72,9 @@ class SovClientProxyIdentityTests(unittest.TestCase):
             conn.close()
 
     def _raw_status(self, port: int, raw_headers: str) -> bytes:
-        raw = f"GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{raw_headers}Connection: close\r\n\r\n".encode("latin-1")
+        raw = f"GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{raw_headers}Connection: close\r\n\r\n".encode(
+            "latin-1"
+        )
         with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
             try:
                 s.sendall(raw)
@@ -78,14 +90,28 @@ class SovClientProxyIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_server("127.0.0.1", 0, self.store, self.bus, self.auth)
         with self.assertRaises(ValueError):
-            create_server("198.51.100.5", 0, self.store, self.bus, self.auth, trusted_proxy_users=(self.user_a,))
+            create_server(
+                "198.51.100.5",
+                0,
+                self.store,
+                self.bus,
+                self.auth,
+                trusted_proxy_users=(self.user_a,),
+            )
         for bad_users in ((), ("",), ("*",), (" " + self.user_a,), (self.user_a + "\n",)):
             with self.assertRaises(ValueError):
-                create_server("127.0.0.1", 0, self.store, self.bus, self.auth, trusted_proxy_users=bad_users)
+                create_server(
+                    "127.0.0.1", 0, self.store, self.bus, self.auth, trusted_proxy_users=bad_users
+                )
         with self.assertRaises(ValueError):
             create_server(
-                "127.0.0.1", 0, self.store, self.bus, self.auth,
-                trusted_proxy_users=(self.user_a,), trusted_proxy_headers=("X-Evil-Header",),
+                "127.0.0.1",
+                0,
+                self.store,
+                self.bus,
+                self.auth,
+                trusted_proxy_users=(self.user_a,),
+                trusted_proxy_headers=("X-Evil-Header",),
             )
 
     def test_trusted_https_proxy_explain_requires_matching_https_origin(self):
@@ -107,7 +133,10 @@ class SovClientProxyIdentityTests(unittest.TestCase):
             ):
                 with self.subTest(origin=origin):
                     status, _ = self._req(
-                        port, "POST", "/api/explain", body=b"{}",
+                        port,
+                        "POST",
+                        "/api/explain",
+                        body=b"{}",
                         headers={**headers, "Origin": origin},
                     )
                     self.assertEqual(status, expected)
@@ -141,8 +170,15 @@ class SovClientProxyIdentityTests(unittest.TestCase):
             self.assertIn(b"401", self._raw_status(port, bad_wire), repr(bad_wire))
 
         # Non-loopback peer IP rejected even with valid proxy header
-        with mock.patch("ipaddress.IPv4Address.is_loopback", new_callable=mock.PropertyMock, return_value=False):
-            self.assertEqual(self._req(port, "GET", "/api/snapshot", headers={"Tailscale-User-Login": self.user_a})[0], 401)
+        with mock.patch(
+            "ipaddress.IPv4Address.is_loopback", new_callable=mock.PropertyMock, return_value=False
+        ):
+            self.assertEqual(
+                self._req(
+                    port, "GET", "/api/snapshot", headers={"Tailscale-User-Login": self.user_a}
+                )[0],
+                401,
+            )
 
         # Proxy header alone CANNOT bypass HMAC on ANY mutation route
         prop = self.store.create_proposal("T", "example/repo", "low", ["o1"])
@@ -155,13 +191,15 @@ class SovClientProxyIdentityTests(unittest.TestCase):
         ):
             self.assertEqual(self._req(port, "POST", path, body=body, headers=phdr)[0], 403, path)
 
-
     def test_oversized_padding_folded_crlf_and_malformed_header_bypass_rejected(self):
         port = self._start_proxy_server(users=(self.user_a, self.user_b))
         # Oversized (>64KiB) header section hiding duplicate or conflicting identity -> rejected (431, never 200!)
         pad = "X-Pad-1: " + ("p" * 40000) + "\r\nX-Pad-2: " + ("q" * 40000) + "\r\n"
         from sov_client.auth import ProxyIdentityAuth
-        with mock.patch.object(ProxyIdentityAuth, "authenticated_user", wraps=ProxyIdentityAuth.authenticated_user) as spy:
+
+        with mock.patch.object(
+            ProxyIdentityAuth, "authenticated_user", wraps=ProxyIdentityAuth.authenticated_user
+        ) as spy:
             for tail_hdr in (
                 f"Tailscale-User-Login: {self.user_a}\r\n{pad}Tailscale-User-Login: {self.user_b}\r\n",
                 f"Tailscale-User-Login: {self.user_a}\r\n{pad}X-Auth-Request-Email: {self.user_b}\r\n",
@@ -179,6 +217,7 @@ class SovClientProxyIdentityTests(unittest.TestCase):
             f"Tailscale-User-Login: {self.user_a}\r\nX-Pad: x\r\r\nHost: attacker.invalid\r\n",
         ):
             self.assertIn(b"401", self._raw_status(port, bad_wire), repr(bad_wire))
+
 
 if __name__ == "__main__":
     unittest.main()
