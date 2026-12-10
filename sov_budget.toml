@@ -1,0 +1,39 @@
+schema_version = 1
+mode = "capability_budget"
+
+base_statements = 600
+per_capability_statements = 220
+
+max_file_statements = 260
+max_func_statements = 65
+max_cognitive_complexity = 15
+max_test_file_lines = 800
+max_test_lines = 5000
+max_inline_blob_lines = 35
+min_clone_statements = 12
+forbid_multi_stmt_lines = true
+enforce_format = true
+
+capabilities = [
+  { id = "bff-server-sse", note = "HTTP BFF server and live SSE Factory Floor stream" },
+  { id = "api-routes", note = "REST API route dispatcher and action handlers" },
+  { id = "operator-chat", note = "Interactive operator chat and confirmation flow" },
+  { id = "step-runner", note = "Deterministic workflow step policy evaluator and runner" },
+  { id = "durable-store", note = "SQLite run store and KPI projection reader" },
+  { id = "auth-and-security", note = "Session auth, CSRF, and origin enforcement" },
+  { id = "secret-redaction", note = "Output and log secret redaction engine" },
+  { id = "publishing-adapter", note = "Publishing kit integration adapter" },
+  { id = "ops-triage", note = "Automated ops triage and incident diagnostics" },
+  { id = "operator-cli", note = "Interactive operator CLI shell" },
+  { id = "ui-assets", note = "Factory Floor web UI serving and health checks" },
+]
+
+[file_statement_overrides]
+"sov_client/operator_chat.py" = 385
+"sov_client/server.py" = 370
+"sov_client/step_runner.py" = 290
+
+[func_statement_overrides]
+"sov_client/api_routes.py:dispatch_api_post" = 105
+"sov_client/redaction.py:_redact_masked_assignments" = 70
+"sov_client/server.py:_handle_sse" = 85

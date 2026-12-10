@@ -1,4 +1,5 @@
 """Locked additive tests for SOV-CLIENT Slice 2: Read-only Publishing Hub & Page Checker panel."""
+
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +18,15 @@ from sov_client.server import create_server
 from sov_client.store import FactoryStore, HumanAuthority
 
 
-def _signed_report(title: str, *, ok: bool = True, errors: int = 0, warns: int = 1, vlm_pages: list[int] | None = None, backend: str = "local_qwen3_vl_32b") -> dict:
+def _signed_report(
+    title: str,
+    *,
+    ok: bool = True,
+    errors: int = 0,
+    warns: int = 1,
+    vlm_pages: list[int] | None = None,
+    backend: str = "local_qwen3_vl_32b",
+) -> dict:
     body = {
         "book_title": title,
         "ok": ok,
@@ -25,7 +34,13 @@ def _signed_report(title: str, *, ok: bool = True, errors: int = 0, warns: int =
         "error_count": errors,
         "warn_count": warns,
         "findings": [
-            {"page_num": 12, "code": "WIDOW_LINE", "severity": "warn", "message": "Widow on page 12", "needs_vlm_review": False}
+            {
+                "page_num": 12,
+                "code": "WIDOW_LINE",
+                "severity": "warn",
+                "message": "Widow on page 12",
+                "needs_vlm_review": False,
+            }
         ],
         "vlm_queue_pages": [4] if vlm_pages is None else vlm_pages,
         "vlm_backend": backend,
@@ -87,7 +102,9 @@ class PublishingHubTests(unittest.TestCase):
         bus = EventBus()
         auth = HumanAuthority(b"test-hmac-secret-1234567890")
         tok = "read-" + "p" * 24
-        ui_html = (Path(__file__).resolve().parent.parent / "sov_client" / "ui.html").read_text(encoding="utf-8")
+        ui_html = (Path(__file__).resolve().parent.parent / "sov_client" / "ui.html").read_text(
+            encoding="utf-8"
+        )
         srv = create_server(
             "127.0.0.1",
             0,
@@ -110,7 +127,9 @@ class PublishingHubTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 401)
 
             # Authenticated -> 200 with verified book report
-            req = urllib.request.Request(base + "/api/publishing", headers={"Authorization": f"Bearer {tok}"})
+            req = urllib.request.Request(
+                base + "/api/publishing", headers={"Authorization": f"Bearer {tok}"}
+            )
             with urllib.request.urlopen(req, timeout=5) as r:
                 self.assertEqual(r.status, 200)
                 data = json.loads(r.read().decode("utf-8"))
@@ -128,8 +147,6 @@ class PublishingHubTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
-
-
 
     def test_qa_r1_fifo_nonblocking_symlink_dir_and_bounded_budget(self) -> None:
         # 1. Clean book with empty vlm_queue_pages=[] is accepted
@@ -161,20 +178,18 @@ class PublishingHubTests(unittest.TestCase):
         self.assertLessEqual(len(flood_out["rejected"]), 2)
         self.assertEqual(flood_out["books"], [])
 
-
-
     def test_qa_r2_huge_int_and_deep_nesting_rejected_without_aborting_valid_books(self) -> None:
         good = _signed_report("Safe Survivor", ok=True, errors=0, warns=0, vlm_pages=[])
         (self.reports_dir / "good.json").write_text(json.dumps(good), encoding="utf-8")
-        (self.reports_dir / "huge_int.json").write_text('{"n": ' + ("9" * 5000) + "}", encoding="utf-8")
+        (self.reports_dir / "huge_int.json").write_text(
+            '{"n": ' + ("9" * 5000) + "}", encoding="utf-8"
+        )
         (self.reports_dir / "deep.json").write_text(("[" * 2500) + ("]" * 2500), encoding="utf-8")
         out = ph.load_publishing_reports(self.reports_dir)
         self.assertFalse(out["degraded"])
         self.assertEqual([b["book_title"] for b in out["books"]], ["Safe Survivor"])
         rej_files = {r["file"] for r in out["rejected"]}
         self.assertTrue({"huge_int.json", "deep.json"} <= rej_files)
-
-
 
     def test_qa_r3_nonfinite_nan_and_infinity_rejected_cleanly(self) -> None:
         good = _signed_report("Finite Survivor", ok=True, errors=0, warns=0, vlm_pages=[])

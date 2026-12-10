@@ -1,4 +1,5 @@
 """POST API route dispatch extracted from sov_client.server for clean module boundaries."""
+
 from __future__ import annotations
 
 import re
@@ -7,13 +8,21 @@ from typing import Callable
 from sov_client.auth import is_same_origin
 
 
-def dispatch_api_post(handler, store, bus, explain_fn: Callable | None, path: str, payload: dict) -> None:
+def dispatch_api_post(
+    handler, store, bus, explain_fn: Callable | None, path: str, payload: dict
+) -> None:
     m_decide = re.fullmatch(r"/api/proposals/([^/]+)/decide", path)
     m_approve = re.fullmatch(r"/api/approvals/([^/]+)/decide", path)
     if path == "/api/approvals" or m_approve:
         actor = handler._proxy_actor()
         ctype = (handler.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-        if actor is None or not is_same_origin(handler.headers, require_header=True, expected_scheme=handler._expected_scheme()) or ctype != "application/json":
+        if (
+            actor is None
+            or not is_same_origin(
+                handler.headers, require_header=True, expected_scheme=handler._expected_scheme()
+            )
+            or ctype != "application/json"
+        ):
             handler._send_json(403, {"error": "forbidden"})
             return
         if m_approve is None:
@@ -22,7 +31,13 @@ def dispatch_api_post(handler, store, bus, explain_fn: Callable | None, path: st
                 handler._send_json(400, {"error": "oracles must be list of strings"})
                 return
             try:
-                prop = store.create_proposal(str(payload.get("title", "")), str(payload.get("repo", "")), str(payload.get("risk_tier", "")), oracles, str(payload.get("summary", "")))
+                prop = store.create_proposal(
+                    str(payload.get("title", "")),
+                    str(payload.get("repo", "")),
+                    str(payload.get("risk_tier", "")),
+                    oracles,
+                    str(payload.get("summary", "")),
+                )
             except ValueError as exc:
                 handler._send_json(400, {"error": str(exc)})
                 return
@@ -35,7 +50,9 @@ def dispatch_api_post(handler, store, bus, explain_fn: Callable | None, path: st
             handler._send_json(400, {"error": "decision and content_hash required"})
             return
         try:
-            result = store.decide_proposal(m_approve.group(1), decision, actor, expected_hash=content_hash)
+            result = store.decide_proposal(
+                m_approve.group(1), decision, actor, expected_hash=content_hash
+            )
         except (RuntimeError, ValueError) as exc:
             handler._send_json(409, {"error": str(exc)})
             return
@@ -85,7 +102,11 @@ def dispatch_api_post(handler, store, bus, explain_fn: Callable | None, path: st
             return
         sids = payload.get("story_ids")
         mr = payload.get("max_reworks", 3)
-        if not isinstance(sids, list) or not all(isinstance(x, str) for x in sids) or type(mr) is not int:
+        if (
+            not isinstance(sids, list)
+            or not all(isinstance(x, str) for x in sids)
+            or type(mr) is not int
+        ):
             handler._send_json(400, {"error": "invalid story_ids or max_reworks"})
             return
         try:
@@ -111,7 +132,11 @@ def dispatch_api_post(handler, store, bus, explain_fn: Callable | None, path: st
             handler._send_json(400, {"error": "missing paused"})
             return
         try:
-            state = store.set_paused(payload["paused"], str(payload.get("reason", "")), handler.headers.get("X-Sov-Actor", ""))
+            state = store.set_paused(
+                payload["paused"],
+                str(payload.get("reason", "")),
+                handler.headers.get("X-Sov-Actor", ""),
+            )
         except ValueError as exc:
             handler._send_json(400, {"error": str(exc)})
             return

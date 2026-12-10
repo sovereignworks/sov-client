@@ -1,4 +1,5 @@
 """Fail-closed route-wide auth with server-side revocable TTL sessions and strict CSRF checks."""
+
 from __future__ import annotations
 
 import base64
@@ -30,8 +31,15 @@ input{background:#0f131a;color:#e6edf7}button{background:#4f9cff;color:#08111f;f
 
 
 def validate_secret_str(value: str | None, label: str = "secret") -> str:
-    if not isinstance(value, str) or not value.isascii() or value != value.strip() or len(value) < MIN_TOKEN_LEN:
-        raise ValueError(f"{label} must be an ASCII stripped string of at least {MIN_TOKEN_LEN} chars")
+    if (
+        not isinstance(value, str)
+        or not value.isascii()
+        or value != value.strip()
+        or len(value) < MIN_TOKEN_LEN
+    ):
+        raise ValueError(
+            f"{label} must be an ASCII stripped string of at least {MIN_TOKEN_LEN} chars"
+        )
     if any(ord(c) < 0x20 or ord(c) >= 0x7F for c in value):
         raise ValueError(f"{label} contains control characters")
     return value
@@ -100,7 +108,13 @@ def _parse_origin_tuple(raw: str, *, allow_url_parts: bool) -> tuple[str, str, i
     if scheme not in ("http", "https") or not parsed.netloc:
         return None
     if not allow_url_parts:
-        if parsed.path or parsed.params or parsed.query or parsed.fragment or s.lower() != f"{scheme}://{parsed.netloc.lower()}":
+        if (
+            parsed.path
+            or parsed.params
+            or parsed.query
+            or parsed.fragment
+            or s.lower() != f"{scheme}://{parsed.netloc.lower()}"
+        ):
             return None
     auth = _parse_authority(parsed.netloc, 443 if scheme == "https" else 80)
     if auth is None:
@@ -193,7 +207,9 @@ class ReadAuthenticator:
 
     def session_cookie_header(self, sid: str, *, secure: bool = False) -> str:
         suffix = "; Secure" if secure else ""
-        return f"{COOKIE_NAME}={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={self._ttl_s}{suffix}"
+        return (
+            f"{COOKIE_NAME}={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={self._ttl_s}{suffix}"
+        )
 
     def clear_cookie_header(self) -> str:
         return f"{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
@@ -224,7 +240,9 @@ class ReadAuthenticator:
         return bool(sid and self._verify_session(sid))
 
 
-ALLOWED_PROXY_HEADERS = frozenset({"Tailscale-User-Login", "X-Auth-Request-Email", "X-Forwarded-Email"})
+ALLOWED_PROXY_HEADERS = frozenset(
+    {"Tailscale-User-Login", "X-Auth-Request-Email", "X-Forwarded-Email"}
+)
 
 
 def _validate_proxy_user(user: str) -> str:
@@ -268,7 +286,13 @@ class ProxyIdentityAuth:
                     body = line[:-1]
                 else:
                     return None
-                if not body or b"\r" in body or b"\n" in body or body.startswith((b" ", b"\t")) or b":" not in body:
+                if (
+                    not body
+                    or b"\r" in body
+                    or b"\n" in body
+                    or body.startswith((b" ", b"\t"))
+                    or b":" not in body
+                ):
                     return None  # reject bare CR/LF, obs-fold continuations, and malformed header lines
                 name_b, _, val_b = body.partition(b":")
                 try:

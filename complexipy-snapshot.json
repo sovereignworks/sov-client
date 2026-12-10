@@ -1,0 +1,152 @@
+[
+  {
+    "path": "sov_client/agent_bridge.py",
+    "file_name": "agent_bridge.py",
+    "functions": [
+      {
+        "name": "_ordered_lanes",
+        "complexity": 18
+      },
+      {
+        "name": "call_agent",
+        "complexity": 28
+      }
+    ]
+  },
+  {
+    "path": "sov_client/api_routes.py",
+    "file_name": "api_routes.py",
+    "functions": [
+      {
+        "name": "dispatch_api_post",
+        "complexity": 68
+      }
+    ]
+  },
+  {
+    "path": "sov_client/auth.py",
+    "file_name": "auth.py",
+    "functions": [
+      {
+        "name": "_parse_authority",
+        "complexity": 29
+      },
+      {
+        "name": "ProxyIdentityAuth::authenticated_user",
+        "complexity": 63
+      }
+    ]
+  },
+  {
+    "path": "sov_client/cli.py",
+    "file_name": "cli.py",
+    "functions": [
+      {
+        "name": "_add_chat_args",
+        "complexity": 22
+      }
+    ]
+  },
+  {
+    "path": "sov_client/net.py",
+    "file_name": "net.py",
+    "functions": [
+      {
+        "name": "canonical_host_header",
+        "complexity": 27
+      }
+    ]
+  },
+  {
+    "path": "sov_client/operator_chat.py",
+    "file_name": "operator_chat.py",
+    "functions": [
+      {
+        "name": "_run_timestamp",
+        "complexity": 16
+      },
+      {
+        "name": "OperatorChat::handle",
+        "complexity": 17
+      },
+      {
+        "name": "OperatorChat::_deterministic_answer",
+        "complexity": 21
+      },
+      {
+        "name": "_persona_doc",
+        "complexity": 26
+      },
+      {
+        "name": "_subprocess_run",
+        "complexity": 49
+      }
+    ]
+  },
+  {
+    "path": "sov_client/publishing_hub.py",
+    "file_name": "publishing_hub.py",
+    "functions": [
+      {
+        "name": "load_publishing_reports",
+        "complexity": 24
+      }
+    ]
+  },
+  {
+    "path": "sov_client/redaction.py",
+    "file_name": "redaction.py",
+    "functions": [
+      {
+        "name": "_redact_tailnet_hosts",
+        "complexity": 16
+      },
+      {
+        "name": "_redact_masked_assignments",
+        "complexity": 70
+      }
+    ]
+  },
+  {
+    "path": "sov_client/server.py",
+    "file_name": "server.py",
+    "functions": [
+      {
+        "name": "create_server",
+        "complexity": 253
+      }
+    ]
+  },
+  {
+    "path": "sov_client/step_runner.py",
+    "file_name": "step_runner.py",
+    "functions": [
+      {
+        "name": "load_pack",
+        "complexity": 16
+      },
+      {
+        "name": "_load_yaml_subset",
+        "complexity": 18
+      },
+      {
+        "name": "call_llm",
+        "complexity": 21
+      },
+      {
+        "name": "evaluate_policy",
+        "complexity": 29
+      }
+    ]
+  },
+  {
+    "path": "sov_client/store.py",
+    "file_name": "store.py",
+    "functions": [
+      {
+        "name": "FactoryStore::read_durable_runs",
+        "complexity": 60
+      }
+    ]
+  }
+]

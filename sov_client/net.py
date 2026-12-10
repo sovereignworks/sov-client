@@ -1,4 +1,5 @@
 """Network bind safety and strict HTTP Host canonicalization for sov-client."""
+
 from __future__ import annotations
 
 import ipaddress
@@ -24,7 +25,11 @@ def canonical_host_header(raw: str | None) -> str | None:
         inner = val[1:end]
         tail = val[end + 1 :]
         if tail:
-            if not tail.startswith(":") or not re.fullmatch(r"[0-9]{1,5}", tail[1:]) or int(tail[1:]) > 65535:
+            if (
+                not tail.startswith(":")
+                or not re.fullmatch(r"[0-9]{1,5}", tail[1:])
+                or int(tail[1:]) > 65535
+            ):
                 return None
         if "%" in inner:
             return None
@@ -90,6 +95,7 @@ class ReplayRfile:
 
     def __init__(self, prefix: bytes, tail) -> None:
         import io
+
         self._buf = io.BytesIO(prefix)
         self._tail = tail
 

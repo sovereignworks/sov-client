@@ -1,4 +1,5 @@
 """Deterministic barrier tests for SSE session invalidation during initial and overflow resync snapshots."""
+
 from __future__ import annotations
 
 import http.client
@@ -45,7 +46,9 @@ class SovClientSseInvalidationTests(unittest.TestCase):
     def _start(self, store: FactoryStore, bus: EventBus):
         srv = create_server("127.0.0.1", 0, store, bus, self.auth, read_token=self.read_tok)
         port = srv.server_address[1]
-        thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread = threading.Thread(
+            target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
 
         def _stop():
@@ -79,7 +82,11 @@ class SovClientSseInvalidationTests(unittest.TestCase):
             conn.request(
                 "POST",
                 "/logout",
-                headers={"Host": f"127.0.0.1:{port}", "Cookie": cookie, "Origin": f"http://127.0.0.1:{port}"},
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Cookie": cookie,
+                    "Origin": f"http://127.0.0.1:{port}",
+                },
             )
             resp = conn.getresponse()
             resp.read()
@@ -108,7 +115,9 @@ class SovClientSseInvalidationTests(unittest.TestCase):
         def worker():
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
-                conn.request("GET", "/events?once=1", headers={"Host": f"127.0.0.1:{port}", "Cookie": cookie})
+                conn.request(
+                    "GET", "/events?once=1", headers={"Host": f"127.0.0.1:{port}", "Cookie": cookie}
+                )
                 resp = conn.getresponse()
                 holder.append((resp.status, resp.read()))
             finally:
@@ -162,12 +171,18 @@ class SovClientSseInvalidationTests(unittest.TestCase):
                 resync_waits.append(release_resync.wait(timeout=3.0))
             return real_snap()
 
-        with mock.patch.object(bus, "subscribe_with_replay", side_effect=hooked_subscribe_with_replay), \
-             mock.patch.object(store, "snapshot", side_effect=gated_resync):
+        with (
+            mock.patch.object(
+                bus, "subscribe_with_replay", side_effect=hooked_subscribe_with_replay
+            ),
+            mock.patch.object(store, "snapshot", side_effect=gated_resync),
+        ):
             sock = socket.create_connection(("127.0.0.1", port), timeout=5)
             self.addCleanup(sock.close)
             sock.sendall(
-                f"GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n".encode("ascii")
+                f"GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n".encode(
+                    "ascii"
+                )
             )
             buf = b""
             while b"event: factory.snapshot" not in buf or not buf.endswith(b"\n\n"):

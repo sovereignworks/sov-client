@@ -1,28 +1,31 @@
-
-    name: verify
-    on:
-      pull_request:
-      push:
-        branches: [main]
-    permissions:
-      contents: read
-    jobs:
-      verify:
-        runs-on: ubuntu-latest
-        steps:
-          - uses: actions/checkout@v4
-          - uses: actions/setup-python@v5
-            with:
-              python-version: "3.12"
-          - name: Install sov-factory gates
-            run: pip install --no-deps "git+https://github.com/sovereignworks/sov-factory.git@main"
-          - name: Validate ui.html JavaScript syntax (mandatory in CI)
-            run: |
-              python3 -c 'from pathlib import Path; s = Path("sov_client/ui.html").read_text(encoding="utf-8");
-              Path("/tmp/ui_check.js").write_text(s.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")'
-              node --check /tmp/ui_check.js
-          - name: Run locked tests (-W error), scrub_gate, and size_gate
-            run: |
-              python3 -W error -m unittest discover -s tests -v
-              python3 -m sov_factory.scrub_gate .
-              python3 -m sov_factory.size_gate . --max-file 500 --max-src 3000 --max-test 2000
+name: verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install static & security gates
+        run: |
+          pip install --no-deps "git+https://github.com/sovereignworks/sov-factory.git@main"
+          pip install "ruff>=0.11,<1" "complexipy==9.0.0"
+      - name: Validate ui.html JavaScript syntax (mandatory in CI)
+        run: |
+          python3 -c 'from pathlib import Path; s = Path("sov_client/ui.html").read_text(encoding="utf-8"); Path("/tmp/ui_check.js").write_text(s.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")'
+          node --check /tmp/ui_check.js
+      - name: Canonical format, AST quality budget, cognitive complexity ratchet, tests (-W error), and scrub_gate
+        run: |
+          ruff format --check sov_client tests scripts
+          python3 -W error scripts/quality_gate.py
+          # Enforces cognitive complexity <= 15 on all new functions and ratchets legacy watermarks in complexipy-snapshot.json
+          complexipy --isolated --no-ignore --max-complexity-allowed 15 --failed --plain -- sov_client
+          python3 -W error -m unittest discover -s tests -v
+          python3 -m sov_factory.scrub_gate .
